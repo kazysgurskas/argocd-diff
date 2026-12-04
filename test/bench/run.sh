@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# Times argocd-diff, argocd-diff-preview and argo-diff on generated GitOps
+# repositories of several sizes, and writes the results as a Markdown table:
+#
+#   ./test/bench/run.sh              # 10, 50 and 200 Applications
+#   ./test/bench/run.sh 10 1000      # other sizes
+#
+# It needs git, go, jq, helm, kubectl, kind, argocd, hyperfine and a Docker
+# daemon. Everything runs on this machine: the generated repositories are
+# served to the local clusters by test/bench/gitserver, so nothing is pushed
+# anywhere. See test/bench/README.md for what each phase measures.
+#
+# Settings, from the environment:
+#
+#   BENCH_DIR    where fixtures, tools and results go
+#                (default: ~/.cache/argocd-diff-bench)
+#   PHASES       which phases to run (default: all of them, in this order:
+#                argocd-diff argocd-diff-docker adp-ephemeral adp-reused
+#                argo-diff)
+#   RUNS         timed runs per measurement of argocd-diff (default: 10)
+#   SLOW_RUNS    timed runs per measurement of the other tools (default: 3)
+#   HOST_ADDRESS address at which pods in a kind cluster reach this machine
+#                (default: 192.168.5.2, the host address in a Colima VM)
+#   GIT_PORT     port the git server listens on (default: 8080)
+#   ADP_VERSION  argocd-diff-preview release (default: v0.2.18)
+#   ARGOCD_CHART argo-cd Helm chart version for both cluster-based tools
+#                (default: 10.20.4, Argo CD v3.6.4)
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/../.." && pwd)
+bench=$repo_root/test/bench
+sizes=("$@")
+if [ ${#sizes[@]} -eq 0 ]; then
+  sizes=(10 50 200)
+fi
+
+BENCH_DIR=${BENCH_DIR:-$HOME/.cache/argocd-diff-bench}
+PHASES=${PHASES:-argocd-diff argocd-diff-docker adp-ephemeral adp-reused argo-diff}
+RUNS=${RUNS:-10}
+SLOW_RUNS=${SLOW_RUNS:-3}
+HOST_ADDRESS=${HOST_ADDRESS:-192.168.5.2}
+GIT_PORT=${GIT_PORT:-8080}
+ADP_VERSION=${ADP_VERSION:-v0.2.18}
+ARGOCD_CHART=${ARGOCD_CHART:-10.20.4}
+
+tools=$BENCH_DIR/tools
+results=$BENCH_DIR/results
+mkdir -p "$tools" "$results"
+# Every cluster's credentials go to a file of their own, so the user's
+# kubeconfig is never changed.
+export KUBECONFIG=$BENCH_DIR/kubeconfig
+
+log() {
+  echo "==> $*" >&2
+}
+
+has_phase() {
+  [[ " $PHASES " == *" $1 "* ]]
+}
+
+repo_url() {
+  echo "http://$HOST_ADDRESS:$GIT_PORT/apps-$1/repo.git"
+}
+
+# measure runs hyperfine, exporting the result as <name>.json in results/.
+measure() {
+  local name=$1
+  shift
+  hyperfine --shell=bash --style basic --export-json "$results/$name.json" "$@"
+}
+
+build_tools() {
+  log "building argocd-diff and the git server"
+  (cd "$repo_root" && make build >/dev/null && go build -o bin/gitserver ./test/bench/gitserver)
+  if [ ! -x "$tools/argocd-diff-preview-$ADP_VERSION/argocd-diff-preview" ]; then
+    log "downloading argocd-diff-preview $ADP_VERSION"
+    local os arch
+    os=$(uname -s)
+    arch=$(uname -m)
+    if [ "$arch" = arm64 ]; then
+      arch=aarch64
+    fi
+    mkdir -p "$tools/argocd-diff-preview-$ADP_VERSION"
+    curl -fsSL "https://github.com/dag-andersen/argocd-diff-preview/releases/download/$ADP_VERSION/argocd-diff-preview-$os-$arch.tar.gz" |
+      tar -xz -C "$tools/argocd-diff-preview-$ADP_VERSION"
+  fi
+}
+
+start_git_server() {
+  log "serving $BENCH_DIR on port $GIT_PORT"
+  "$repo_root/bin/gitserver" -listen ":$GIT_PORT" -root "$BENCH_DIR" 2>"$BENCH_DIR/gitserver.log" &
+  git_server=$!
+  trap 'kill $git_server 2>/dev/null || true' EXIT
+  sleep 1
+  if ! kill -0 "$git_server" 2>/dev/null; then
+    echo "the git server didn't start, see $BENCH_DIR/gitserver.log" >&2
+    exit 1
+  fi
+}
+
+generate_fixtures() {
+  local size
+  for size in "${sizes[@]}"; do
+    log "generating $size Applications"
+    "$bench/fixture.sh" "$size" "$BENCH_DIR/apps-$size" "$(repo_url "$size")"
+  done
+}
+
+# argocd_diff times argocd-diff on this machine, once with every cache empty
+# and once with the charts it pulled kept from the run before.
+argocd_diff() {
+  local size bin=$repo_root/bin/argocd-diff
+  for size in "${sizes[@]}"; do
+    local fixture=$BENCH_DIR/apps-$size cold=$BENCH_DIR/cold
+    local run="$bin --base $fixture/base-branch --head $fixture/target-branch --report $fixture/argocd-diff.html --summary $fixture/argocd-diff.md"
+    log "argocd-diff, $size Applications"
+    measure "argocd-diff-cold-$size" --runs "$RUNS" \
+      --prepare "rm -rf $cold && mkdir -p $cold" \
+      "HELM_CACHE_HOME=$cold/helm HELM_CONFIG_HOME=$cold/helm HELM_DATA_HOME=$cold/helm $run --charts-dir $cold/charts"
+    measure "argocd-diff-warm-$size" --runs "$RUNS" --warmup 1 \
+      "$run --charts-dir $BENCH_DIR/charts"
+  done
+}
+
+# argocd_diff_docker times the argocd-diff image in the Docker VM, with the
+# charts kept between runs, so that it shares the CPUs and memory the
+# cluster-based tools get.
+argocd_diff_docker() {
+  log "building the argocd-diff image"
+  (cd "$repo_root" && make docker VERSION=bench >/dev/null)
+  local size
+  for size in "${sizes[@]}"; do
+    local fixture=$BENCH_DIR/apps-$size
+    log "argocd-diff in Docker, $size Applications"
+    measure "argocd-diff-docker-$size" --runs "$RUNS" --warmup 1 \
+      "docker run --rm --user $(id -u):$(id -g) -v $BENCH_DIR:$BENCH_DIR -w $fixture argocd-diff:bench --base base-branch --head target-branch --charts-dir $BENCH_DIR/charts-docker --report $fixture/argocd-diff-docker.html"
+  done
+}
+
+adp() {
+  local size=$1
+  shift
+  echo "cd $BENCH_DIR/apps-$size && $tools/argocd-diff-preview-$ADP_VERSION/argocd-diff-preview" \
+    "--repo-regex '$HOST_ADDRESS:$GIT_PORT/apps-$size/repo' --base-branch main --target-branch change" \
+    "--argocd-chart-version $ARGOCD_CHART --cluster kind --output-folder adp-output $*"
+}
+
+# adp_ephemeral times argocd-diff-preview as its documentation runs it: it
+# creates a kind cluster, installs Argo CD, renders and deletes the cluster.
+adp_ephemeral() {
+  local size
+  for size in "${sizes[@]}"; do
+    log "argocd-diff-preview, ephemeral cluster, $size Applications"
+    measure "adp-ephemeral-$size" --runs "$SLOW_RUNS" \
+      --prepare "kind delete cluster --name argocd-diff-preview" \
+      "$(adp "$size")"
+  done
+}
+
+# adp_reused times argocd-diff-preview against a cluster with Argo CD
+# already installed, with each of the render methods that need no argocd
+# CLI. Before each run both branches get a new commit, so that Argo CD
+# can't answer from the manifests it cached for the commit before.
+adp_reused() {
+  log "creating a cluster with Argo CD for argocd-diff-preview"
+  kind delete cluster --name argocd-diff-preview
+  (eval "$(adp "${sizes[0]}" --keep-cluster-alive)") >/dev/null
+  local size method
+  for size in "${sizes[@]}"; do
+    for method in server-api repo-server-api; do
+      log "argocd-diff-preview, reused cluster, $method, $size Applications"
+      measure "adp-reused-$method-$size" --runs "$SLOW_RUNS" --warmup 1 \
+        --prepare "$bench/new-commits.sh $BENCH_DIR/apps-$size/repo.git main change" \
+        "$(adp "$size" --create-cluster=false --render-method "$method")"
+    done
+  done
+  kind delete cluster --name argocd-diff-preview
+}
+
+# argo_diff times the argocd CLI calls argo-diff makes for a pull request,
+# against an Argo CD where the base branch's Applications are synced. Before
+# each run the change branch gets a new commit, as a pull request's head
+# does on every push.
+argo_diff() {
+  log "creating a cluster with Argo CD for argo-diff"
+  kind delete cluster --name argo-diff
+  kind create cluster --name argo-diff --wait 2m
+  helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+    --version "$ARGOCD_CHART" --namespace argocd --create-namespace --wait \
+    --set dex.enabled=false --set notifications.enabled=false --set applicationSet.replicas=0 >/dev/null
+  kubectl -n argocd port-forward svc/argocd-server 18080:80 >/dev/null 2>&1 &
+  port_forward=$!
+  trap 'kill $git_server $port_forward 2>/dev/null || true' EXIT
+  sleep 2
+  export ARGOCD_OPTS="--config $BENCH_DIR/argocd.config --server localhost:18080 --insecure"
+  argocd login localhost:18080 --insecure --username admin \
+    --password "$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)" >/dev/null
+
+  local size
+  for size in "${sizes[@]}"; do
+    log "argo-diff, $size Applications: syncing the base branch"
+    kubectl apply -f "$BENCH_DIR/apps-$size/base-branch/applications.yaml" >/dev/null
+    local apps
+    apps=$(argocd app list -o name)
+    # shellcheck disable=SC2086 # one argument per Application
+    argocd app sync $apps --async >/dev/null
+    # shellcheck disable=SC2086
+    argocd app wait $apps --sync --operation --timeout 600 >/dev/null
+    log "argo-diff, $size Applications"
+    # One run outside the timing, whose diffs are kept to check.
+    "$bench/new-commits.sh" "$BENCH_DIR/apps-$size/repo.git" change
+    "$bench/argo-diff-loop.sh" "$(repo_url "$size")" change >"$BENCH_DIR/apps-$size/argo-diff.txt"
+    measure "argo-diff-$size" --runs "$SLOW_RUNS" \
+      --prepare "$bench/new-commits.sh $BENCH_DIR/apps-$size/repo.git change" \
+      "$bench/argo-diff-loop.sh $(repo_url "$size") change"
+    kubectl -n argocd delete applications --all --wait >/dev/null
+  done
+  kill $port_forward
+  trap 'kill $git_server 2>/dev/null || true' EXIT
+  kind delete cluster --name argo-diff
+}
+
+# summarize writes results/results.md: the median wall time of every
+# measurement by size, with the fastest and slowest run, and the peak memory
+# of argocd-diff.
+summarize() {
+  local out=$results/results.md row name size
+  local jq_seconds='def seconds: if . < 1 then "\(. * 1000 | round) ms" else "\(. * 10 | round / 10) s" end;'
+  local jq_time="$jq_seconds"' .results[0].summary.time_wall_clock | " \(.median | seconds) (\(.min | seconds)–\(.max | seconds)) |"'
+  local jq_memory='.results[0].summary.memory_peak_resident | " \(.max / 1048576 | round) MiB |"'
+  {
+    printf '| Tool | Mode |'
+    for size in "${sizes[@]}"; do printf ' %s apps |' "$size"; done
+    printf '\n|---|---|'
+    for size in "${sizes[@]}"; do printf -- '---:|'; done
+    printf '\n'
+    for row in \
+      "argocd-diff-cold|argocd-diff|native, empty cache" \
+      "argocd-diff-warm|argocd-diff|native, charts cached" \
+      "argocd-diff-docker|argocd-diff|Docker VM, charts cached" \
+      "adp-ephemeral|argocd-diff-preview|ephemeral cluster" \
+      "adp-reused-server-api|argocd-diff-preview|reused cluster, server-api" \
+      "adp-reused-repo-server-api|argocd-diff-preview|reused cluster, repo-server-api" \
+      "argo-diff|argo-diff (its argocd calls)|running Argo CD"; do
+      IFS='|' read -r name tool mode <<<"$row"
+      printf '| %s | %s |' "$tool" "$mode"
+      for size in "${sizes[@]}"; do
+        if [ -f "$results/$name-$size.json" ]; then
+          jq -j "$jq_time" "$results/$name-$size.json"
+        else
+          printf ' – |'
+        fi
+      done
+      printf '\n'
+    done
+    printf '\nPeak memory of argocd-diff:\n\n| Mode |'
+    for size in "${sizes[@]}"; do printf ' %s apps |' "$size"; done
+    printf '\n|---|'
+    for size in "${sizes[@]}"; do printf -- '---:|'; done
+    printf '\n'
+    for row in "argocd-diff-cold|empty cache" "argocd-diff-warm|charts cached"; do
+      IFS='|' read -r name mode <<<"$row"
+      printf '| %s |' "$mode"
+      for size in "${sizes[@]}"; do
+        if [ -f "$results/$name-$size.json" ]; then
+          jq -j "$jq_memory" "$results/$name-$size.json"
+        else
+          printf ' – |'
+        fi
+      done
+      printf '\n'
+    done
+  } >"$out"
+  cat "$out"
+}
+
+build_tools
+start_git_server
+generate_fixtures
+for phase in $PHASES; do
+  case $phase in
+    argocd-diff) argocd_diff ;;
+    argocd-diff-docker) argocd_diff_docker ;;
+    adp-ephemeral) adp_ephemeral ;;
+    adp-reused) adp_reused ;;
+    argo-diff) argo_diff ;;
+    *) echo "unknown phase $phase" >&2 && exit 2 ;;
+  esac
+done
+summarize
