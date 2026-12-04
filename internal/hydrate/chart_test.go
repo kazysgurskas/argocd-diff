@@ -124,6 +124,59 @@ func TestRenderChartHooksAndSkips(t *testing.T) {
 	}
 }
 
+// TestRenderChartAppliesHelmSettings pins that the inline values, the
+// parameters and the file parameters of a source reach the chart over its
+// value files, as ArgoCD passes them. A comma in a parameter is part of
+// the value, and a file parameter is placed like a value file, here
+// through the values ref.
+func TestRenderChartAppliesHelmSettings(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"charts/web/Chart.yaml":        "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+		"charts/web/values.yaml":       "greeting: hello\nreplicas: 1\nhosts: none\nconfig: none\n",
+		"charts/web/values-stage.yaml": "greeting: hi\nreplicas: 2\n",
+		"charts/web/templates/configmap.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web
+data:
+  greeting: {{ .Values.greeting }}
+  replicas: {{ .Values.replicas | quote }}
+  hosts: {{ .Values.hosts | quote }}
+  config: {{ .Values.config | quote }}
+`,
+		"apps/web/config.txt": "from-file",
+	})
+	var app application.Application
+	app.Metadata.Name = "web"
+	app.Spec.Sources = []*application.Source{
+		{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{
+			ValueFiles:     []string{"values-stage.yaml"},
+			Values:         "greeting: inline\n",
+			Parameters:     []application.HelmParameter{{Name: "replicas", Value: "3"}, {Name: "hosts", Value: "a.example.com,b.example.com"}},
+			FileParameters: []application.HelmFileParameter{{Name: "config", Path: "$values/apps/web/config.txt"}},
+		}},
+		{RepoURL: gitops, Ref: "values"},
+	}
+	manifests, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifests) != 1 {
+		t.Fatalf("rendered %d manifests, want 1", len(manifests))
+	}
+	for _, want := range []string{"greeting: inline", `replicas: "3"`, `hosts: "a.example.com,b.example.com"`, `config: "from-file"`} {
+		if !strings.Contains(manifests[0].Content, want) {
+			t.Errorf("missing %q in:\n%s", want, manifests[0].Content)
+		}
+	}
+
+	app.Spec.Sources[0].Helm.FileParameters[0].Path = "$missing/config.txt"
+	if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) {
+		t.Errorf("a file parameter under an unknown ref: want an unrenderable error, got %v", err)
+	}
+}
+
 // TestRenderResolvesAnyRefName pins that $<ref>/ works for every ref name,
 // not only values, and that the path after it is relative to the checkout.
 func TestRenderResolvesAnyRefName(t *testing.T) {
@@ -688,6 +741,26 @@ func TestValueFilesFromRefRepos(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("valueFiles() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEscapeSetValue(t *testing.T) {
+	tests := []struct {
+		name, value, want string
+	}{
+		{name: "no comma", value: "plain", want: "plain"},
+		{name: "empty", value: "", want: ""},
+		{name: "comma", value: "a,b", want: `a\,b`},
+		{name: "escaped comma", value: `a\,b`, want: `a\,b`},
+		{name: "list", value: "{a,b}", want: "{a,b}"},
+		{name: "unclosed list", value: "{a,b", want: `{a\,b`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := escapeSetValue(tt.value); got != tt.want {
+				t.Errorf("escapeSetValue(%q) = %q, want %q", tt.value, got, tt.want)
 			}
 		})
 	}

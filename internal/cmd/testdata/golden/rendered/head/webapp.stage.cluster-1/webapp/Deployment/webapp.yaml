@@ -6,7 +6,7 @@ metadata:
   name: webapp
   namespace: webapp
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels:
       app.kubernetes.io/instance: webapp
@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: "registry.example.com/webapp:1.1.0"
+          image: "registry.example.com/webapp:1.1.1"
           ports:
             - name: http
               containerPort: 8080

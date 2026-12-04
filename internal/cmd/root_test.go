@@ -26,7 +26,8 @@ var update = flag.Bool("update", false, "rewrite the golden files under testdata
 const smokeExample = "../../test/smoke/example"
 
 // webappApplication is an Application whose chart is pulled from a Helm
-// repository, given the repository URL and the chart version.
+// repository, given the repository URL, the chart version and more helm
+// settings, indented to sit under helm.
 const webappApplication = `---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -43,6 +44,15 @@ spec:
     targetRevision: %s
     helm:
       releaseName: webapp
+%s`
+
+// webappHeadHelm is what the head's webapp Application sets under helm
+// beyond its release name.
+const webappHeadHelm = `      valuesObject:
+        replicas: 3
+      parameters:
+        - name: image.tag
+          value: 1.1.1
 `
 
 // TestRootMatchesGolden renders the smoke example end to end and compares
@@ -50,7 +60,8 @@ spec:
 // any change to the rendered output shows up there as a diff to review.
 // Each side also gets the webapp Application, whose chart is pulled from a
 // Helm repository the test serves from testdata/charts: 0.1.0 for base and
-// 0.2.0 for head. After an intended change, rewrite the golden files with
+// 0.2.0 for head, where valuesObject and parameters override the chart's
+// values. After an intended change, rewrite the golden files with
 //
 //	go test ./internal/cmd -run TestRootMatchesGolden -update
 func TestRootMatchesGolden(t *testing.T) {
@@ -59,13 +70,17 @@ func TestRootMatchesGolden(t *testing.T) {
 	}
 	repoURL := serveCharts(t, filepath.Join("testdata", "charts"))
 	dir := t.TempDir()
-	for side, version := range map[string]string{"base": "0.1.0", "head": "0.2.0"} {
+	webapp := map[string]struct{ version, helm string }{
+		"base": {version: "0.1.0"},
+		"head": {version: "0.2.0", helm: webappHeadHelm},
+	}
+	for side, settings := range webapp {
 		checkout := filepath.Join(dir, side)
 		if err := os.CopyFS(checkout, os.DirFS(filepath.Join(smokeExample, side))); err != nil {
 			t.Fatal(err)
 		}
 		applications := filepath.Join(checkout, "applications.yaml")
-		writeFile(t, applications, readFile(t, applications)+fmt.Sprintf(webappApplication, repoURL, version))
+		writeFile(t, applications, readFile(t, applications)+fmt.Sprintf(webappApplication, repoURL, settings.version, settings.helm))
 	}
 
 	out := filepath.Join(dir, "out")

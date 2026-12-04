@@ -19,9 +19,11 @@ import (
 // chart named by chart is pulled from its Helm repository. A chart at a
 // path is taken from the checkout at opts.Root. When one of its
 // dependencies is missing, the chart is built in a scratch copy, so that
-// nothing is written into the checkout. Value files are resolved with
-// refs, the Application's ref sources, and checkout, what is known about
-// the checkout's repository.
+// nothing is written into the checkout. Value files and file parameters
+// are resolved with refs, the Application's ref sources, and checkout, what
+// is known about the checkout's repository. The source's values,
+// valuesObject and parameters reach Helm as ArgoCD passes them to `helm
+// template`.
 func renderChart(source *application.Source, refs map[string]*application.Source, checkout checkoutRepo, release, namespace string, opts Options) (string, error) {
 	var chartDir, path string
 	var err error
@@ -47,43 +49,41 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 		return "", err
 	}
 	render := helm.RenderOptions{Release: release, Namespace: namespace, KubeVersion: opts.KubeVersion, ValueFiles: files}
-	if source.Helm != nil {
-		render.SkipCRDs, render.SkipTests = source.Helm.SkipCRDs, source.Helm.SkipTests
+	if settings := source.Helm; settings != nil {
+		render.SkipCRDs, render.SkipTests = settings.SkipCRDs, settings.SkipTests
+		if render.Values, err = settings.ValuesYAML(); err != nil {
+			return "", err
+		}
+		for _, parameter := range settings.Parameters {
+			pair := parameter.Name + "=" + escapeSetValue(parameter.Value)
+			if parameter.ForceString {
+				render.SetString = append(render.SetString, pair)
+			} else {
+				render.Set = append(render.Set, pair)
+			}
+		}
+		for _, parameter := range settings.FileParameters {
+			file, err := valueFilePath(parameter.Path, chartDir, refs, checkout, opts)
+			if err != nil {
+				return "", fmt.Errorf("fileParameters entry %s %w: %w", parameter.Name, errUnrenderable, err)
+			}
+			render.SetFile = append(render.SetFile, parameter.Name+"="+escapeSetValue(file))
+		}
 	}
 	return helm.Render(path, render)
 }
 
-// valueFiles resolves the source's valueFiles entries the way ArgoCD does
-// and returns the files to hand to Helm, in order.
-//
-// An entry without a $ prefix is relative to chartDir: the chart's
-// directory in the checkout, or the pulled chart itself for a chart from a
-// Helm repository. An entry $<ref>/<file> names the source in refs that
-// lends its files under that ref, and <file> is relative to the root of
-// that source's repository, which refSourceRoot finds.
-//
-// Every file must exist, unless the source sets ignoreMissingValueFiles,
-// which drops a missing file as ArgoCD does.
+// valueFiles resolves the source's valueFiles entries with valueFilePath
+// and returns the files to hand to Helm, in order. Every file must exist,
+// unless the source sets ignoreMissingValueFiles, which drops a missing
+// file as ArgoCD does.
 func valueFiles(source *application.Source, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) ([]string, error) {
 	ignoreMissing := source.Helm != nil && source.Helm.IgnoreMissingValueFiles
 	var paths []string
 	for _, file := range source.ValueFiles() {
-		path := filepath.Join(chartDir, file)
-		if strings.HasPrefix(file, "$") {
-			ref, rest, _ := strings.Cut(file, "/")
-			refSource, ok := refs[ref]
-			switch {
-			case !ok:
-				return nil, fmt.Errorf("valueFiles entry %s %w: no source has ref %q (refs: %s)",
-					file, errUnrenderable, strings.TrimPrefix(ref, "$"), strings.Join(slices.Sorted(maps.Keys(refs)), ", "))
-			case rest == "":
-				return nil, fmt.Errorf("valueFiles entry %s %w: no file follows the ref", file, errUnrenderable)
-			}
-			root, err := refSourceRoot(refSource, checkout, opts)
-			if err != nil {
-				return nil, fmt.Errorf("valueFiles entry %s %w: %w", file, errUnrenderable, err)
-			}
-			path = filepath.Join(root, rest)
+		path, err := valueFilePath(file, chartDir, refs, checkout, opts)
+		if err != nil {
+			return nil, fmt.Errorf("valueFiles entry %s %w: %w", file, errUnrenderable, err)
 		}
 		if _, err := os.Stat(path); err != nil {
 			if ignoreMissing && errors.Is(err, fs.ErrNotExist) {
@@ -95,6 +95,53 @@ func valueFiles(source *application.Source, chartDir string, refs map[string]*ap
 		paths = append(paths, path)
 	}
 	return paths, nil
+}
+
+// valueFilePath places a valueFiles entry, or the path of a fileParameters
+// entry, the way ArgoCD does. An entry without a $ prefix is relative to
+// chartDir: the chart's directory in the checkout, or the pulled chart
+// itself for a chart from a Helm repository. An entry $<ref>/<file> names
+// the source in refs that lends its files under that ref, and <file> is
+// relative to the root of that source's repository, which refSourceRoot
+// finds. An error means the entry cannot be placed.
+func valueFilePath(entry, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (string, error) {
+	if !strings.HasPrefix(entry, "$") {
+		return filepath.Join(chartDir, entry), nil
+	}
+	ref, rest, _ := strings.Cut(entry, "/")
+	refSource, ok := refs[ref]
+	switch {
+	case !ok:
+		return "", fmt.Errorf("no source has ref %q (refs: %s)",
+			strings.TrimPrefix(ref, "$"), strings.Join(slices.Sorted(maps.Keys(refs)), ", "))
+	case rest == "":
+		return "", errors.New("no file follows the ref")
+	}
+	root, err := refSourceRoot(refSource, checkout, opts)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, rest), nil
+}
+
+// escapeSetValue escapes the commas in value, which a --set flag would
+// otherwise read as separating name=value pairs, as ArgoCD does. A comma
+// that is already escaped is kept, and a {a,b} list is left as it is.
+func escapeSetValue(value string) string {
+	if strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}") {
+		return value
+	}
+	var escaped strings.Builder
+	var previous rune
+	for _, r := range value {
+		if r == ',' && previous != '\\' {
+			escaped.WriteString(`\,`)
+		} else {
+			escaped.WriteRune(r)
+		}
+		previous = r
+	}
+	return escaped.String()
 }
 
 // refSourceRoot returns the root of the repository whose files source lends

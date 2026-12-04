@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,35 @@ spec:
         namePrefix: docs-
 `
 
+// TestHelmSourceValuesYAML pins ArgoCD's choice between the two inline
+// forms: valuesObject wins over values, and integers keep their form.
+func TestHelmSourceValuesYAML(t *testing.T) {
+	tests := []struct {
+		name   string
+		source HelmSource
+		want   string
+	}{
+		{name: "neither", want: ""},
+		{name: "values", source: HelmSource{Values: "replicas: 2\n"}, want: "replicas: 2\n"},
+		{
+			name:   "valuesObject wins",
+			source: HelmSource{Values: "replicas: 2\n", ValuesObject: map[string]any{"replicas": 3000000000}},
+			want:   "replicas: 3000000000\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.source.ValuesYAML()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("ValuesYAML() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadKeepsOnlyArgoApplications(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "applications.yaml")
 	if err := os.WriteFile(path, []byte(stream), 0o644); err != nil {
@@ -77,6 +107,58 @@ func TestLoadKeepsOnlyArgoApplications(t *testing.T) {
 	}
 	if k := apps[1].Spec.Sources[2].Kustomize; k == nil || k.NamePrefix != "docs-" {
 		t.Errorf("kustomize block = %+v, want namePrefix docs-", k)
+	}
+}
+
+// TestLoadReadsHelmSettings pins that the inline values, parameters and
+// file parameters of a Helm source are read.
+func TestLoadReadsHelmSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "applications.yaml")
+	content := `apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: web
+spec:
+  source:
+    repoURL: https://charts.example.com
+    chart: web
+    helm:
+      values: |
+        replicas: 2
+      valuesObject:
+        image:
+          tag: "1.2"
+      parameters:
+        - name: replicas
+          value: "3"
+        - name: version
+          value: "1.10"
+          forceString: true
+      fileParameters:
+        - name: config
+          path: $values/web/config.json
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := apps[0].Spec.Source.Helm
+	if settings.Values != "replicas: 2\n" {
+		t.Errorf("values = %q", settings.Values)
+	}
+	if image, ok := settings.ValuesObject["image"].(map[string]any); !ok || image["tag"] != "1.2" {
+		t.Errorf("valuesObject = %v", settings.ValuesObject)
+	}
+	wantParameters := []HelmParameter{{Name: "replicas", Value: "3"}, {Name: "version", Value: "1.10", ForceString: true}}
+	if !slices.Equal(settings.Parameters, wantParameters) {
+		t.Errorf("parameters = %+v, want %+v", settings.Parameters, wantParameters)
+	}
+	wantFileParameters := []HelmFileParameter{{Name: "config", Path: "$values/web/config.json"}}
+	if !slices.Equal(settings.FileParameters, wantFileParameters) {
+		t.Errorf("fileParameters = %+v, want %+v", settings.FileParameters, wantFileParameters)
 	}
 }
 
