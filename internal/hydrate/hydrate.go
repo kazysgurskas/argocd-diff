@@ -70,8 +70,8 @@ type checkoutRepo struct {
 	ambiguous bool
 }
 
-// SkippedSource is a source that Render left out, so nothing it would
-// render shows up.
+// SkippedSource is a source that Render left out, in whole or in part, so
+// not everything it would render shows up.
 type SkippedSource struct {
 	// Application is the name of the Application the source belongs to.
 	Application string
@@ -160,7 +160,6 @@ func Render(app application.Application, opts Options) (Rendered, error) {
 		}
 		if reason != "" {
 			skipped = append(skipped, SkippedSource{Application: name, Source: source.String(), Reason: reason})
-			continue
 		}
 		parsed, err := parseManifests(stream)
 		if err != nil {
@@ -173,8 +172,10 @@ func Render(app application.Application, opts Options) (Rendered, error) {
 }
 
 // renderSource renders one source of app. It returns an empty stream for a
-// ref-only source, and a reason instead of a stream for a source it leaves
-// out: one from another repository, or a plugin source. An error that
+// ref-only source. For a source it leaves out, in whole or in part, it
+// returns the reason, with whatever it did render: nothing for a source
+// from another repository or a plugin source, and the other files of a
+// directory with Jsonnet files. An error that
 // wraps errUnrenderable means ArgoCD would refuse the source as it is
 // defined, that its $<ref>/ value files cannot be placed, or that nothing
 // says whether its path is in the checkout. Any other error is a failure
@@ -200,8 +201,7 @@ func renderSource(source *application.Source, app application.Application, refs 
 		stream, err = renderChart(source, refs, checkout, source.ReleaseName(name), app.Namespace(), opts)
 		return stream, "", err
 	case KindDirectory:
-		stream, err = renderDirectory(source, opts)
-		return stream, "", err
+		return renderDirectory(source, opts)
 	case KindKustomize:
 		build := opts.Kustomize
 		if build.KubeVersion == "" {
