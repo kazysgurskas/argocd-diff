@@ -72,10 +72,20 @@ go install github.com/kazysgurskas/argocd-diff/cmd/argocd-diff@latest
 ```
  
 **Container image:** every release is published to GitHub Container Registry
-as `ghcr.io/kazysgurskas/argocd-diff:<version>-amd64` and `-arm64`.
+as `ghcr.io/kazysgurskas/argocd-diff:<version>`, for `linux/amd64` and
+`linux/arm64`. It is a distroless image that runs as a non-root user. See
+[Docker](#docker).
  
 ```bash
-docker run --rm ghcr.io/kazysgurskas/argocd-diff:1.2.0-amd64 --version
+docker run --rm ghcr.io/kazysgurskas/argocd-diff:1.6.0 --version
+```
+
+**Verifying a download:** releases from v1.7.0 on carry build provenance
+attestations, for the archives and the image:
+
+```bash
+gh attestation verify argocd-diff-v1.7.0-linux-amd64.tar.gz -R kazysgurskas/argocd-diff
+gh attestation verify oci://ghcr.io/kazysgurskas/argocd-diff:1.7.0 -R kazysgurskas/argocd-diff
 ```
  
 **GitHub Actions:** use this repo as an action. See
@@ -393,18 +403,18 @@ This repo also works as a GitHub Action. It installs the release matching the
 tag you reference:
  
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
   with:
     ref: ${{ github.event.pull_request.base.sha }}
     path: base
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
   with:
     path: head
 - run: |
     for side in base head; do
       helm template "$side" > "$side/applications.yaml"
     done
-- uses: kazysgurskas/argocd-diff@v1.2.0
+- uses: kazysgurskas/argocd-diff@v1.6.0
 - run: argocd-diff --summary diff.md --pr-title "$PR_TITLE" --author "$AUTHOR"
   env:
     PR_TITLE: ${{ github.event.pull_request.title }}
@@ -414,9 +424,9 @@ tag you reference:
 If you pin the action to a commit SHA, tell it which release to install:
  
 ```yaml
-- uses: kazysgurskas/argocd-diff@<sha> # v1.2.0
+- uses: kazysgurskas/argocd-diff@<sha> # v1.6.0
   with:
-    version: v1.2.0
+    version: v1.6.0
 ```
  
 Then publish `diff.html` somewhere reviewers can open it (e.g. a workflow artifact
@@ -439,10 +449,15 @@ files, so any change to what argocd-diff renders shows up as a diff of
  
 ## Docker
  
+Run the image as your own user, so that the files it writes into the
+mounted directory belong to you:
+
 ```bash
-docker build -t argocd-diff .
-docker run -v $(pwd):/workspace -w /workspace argocd-diff --summary diff.md
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace \
+  ghcr.io/kazysgurskas/argocd-diff:1.6.0 --summary diff.md
 ```
+
+`make docker` builds the image locally, for the machine's architecture.
  
 ## License
  

@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -118,19 +118,19 @@ jobs:
           version: '3.17.0'
 
       - name: Setup argocd-diff
-        uses: kazysgurskas/argocd-diff@v1.2.0
+        uses: kazysgurskas/argocd-diff@v1.6.0
 
       # The base and the head of the pull request, each in its own
       # directory, each with its Application resources rendered into
       # applications.yaml at its root, which is where argocd-diff looks.
       - name: Checkout base
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
 
       - name: Checkout head
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: head
@@ -256,7 +256,7 @@ jobs:
 ## Notes
 
 **Pin actions by commit SHA** in a real repository. The tags above are for
-readability. The argocd-diff action then needs `with: version: v1.2.0`, since
+readability. The argocd-diff action then needs `with: version: v1.6.0`, since
 a SHA says nothing about the release to install.
 
 **Rendering only the changed applications** keeps a run short on a
