@@ -1,3 +1,5 @@
+// Command argocd-diff renders the ArgoCD Applications of two checkouts of a
+// GitOps repository and reports how the manifests they produce differ.
 package main
 
 import (

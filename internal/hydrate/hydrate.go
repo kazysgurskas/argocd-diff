@@ -197,7 +197,7 @@ func renderSource(source *application.Source, app application.Application, refs 
 		case checkout.ambiguous:
 			return "", "", fmt.Errorf("source %s path %q %w: %w; pass --repo-url", source.RepoURL, source.Path, errUnrenderable, application.ErrAmbiguousCheckout)
 		case checkout.url != "" && !application.SameRepoURL(source.RepoURL, checkout.url):
-			return "", fmt.Sprintf("its repository is not the checkout's, %s", checkout.url), nil
+			return "", "its repository is not the checkout's, " + checkout.url, nil
 		}
 	}
 	switch kind := sourceKind(source, opts.Root); kind {

@@ -200,7 +200,7 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, perm)
+	return os.WriteFile(dst, data, perm) //nolint:gosec // dst is below the scratch directory, built from paths the walk found
 }
 
 // writeRepositories writes a Helm repositories.yaml at path with an entry
