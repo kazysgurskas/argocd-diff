@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Masterminds/semver/v3"
 	"helm.sh/helm/v4/pkg/action"
@@ -17,6 +18,51 @@ import (
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/registry"
 )
+
+// Charts pulls charts into a directory that keeps them between runs, as
+// Pull does, and remembers every pull it made: each chart, version range
+// included, is pulled once, however many Applications name it, so that
+// they all get the same chart. A Charts is safe for concurrent use; a pull
+// that others wait for is made once.
+type Charts struct {
+	dir string
+
+	mu    sync.Mutex
+	pulls map[chartRef]*chartPull
+}
+
+// chartRef names a chart as an Application does.
+type chartRef struct {
+	repoURL, name, version string
+}
+
+// chartPull is one pull that a Charts made, or is making.
+type chartPull struct {
+	once sync.Once
+	path string
+	err  error
+}
+
+// NewCharts returns a Charts that keeps charts in dir.
+func NewCharts(dir string) *Charts {
+	return &Charts{dir: dir, pulls: map[chartRef]*chartPull{}}
+}
+
+// Pull returns the directory of chart name at version from repoURL, from
+// the pull this Charts already made of it or from a new one, which Pull
+// describes.
+func (c *Charts) Pull(repoURL, name, version string) (string, error) {
+	ref := chartRef{repoURL: repoURL, name: name, version: version}
+	c.mu.Lock()
+	p, ok := c.pulls[ref]
+	if !ok {
+		p = &chartPull{}
+		c.pulls[ref] = p
+	}
+	c.mu.Unlock()
+	p.once.Do(func() { p.path, p.err = Pull(c.dir, repoURL, name, version) })
+	return p.path, p.err
+}
 
 // Pull returns the directory of chart name at version from repoURL, kept
 // in chartsDir/<repository>/<name>/<version>, where repositoryDir names
@@ -26,7 +72,8 @@ import (
 // A chart at an exact version that is already kept is not downloaded
 // again. A version range, or no version, which means the latest, is
 // resolved on every call, as ArgoCD resolves it, and the chart is kept
-// under the version it resolves to.
+// under the version it resolves to. Pulls of one chart may run at the
+// same time, in this process or in others: the first to finish keeps it.
 func Pull(chartsDir, repoURL, name, version string) (string, error) {
 	repository, err := repositoryDir(repoURL)
 	if err != nil {
@@ -105,6 +152,9 @@ func Pull(chartsDir, repoURL, name, version string) (string, error) {
 		return path, nil
 	}
 	if err := os.Rename(pulled, path); err != nil {
+		if _, statErr := os.Stat(path); statErr == nil {
+			return path, nil
+		}
 		return "", fmt.Errorf("move %s into place: %w", name, err)
 	}
 	return path, nil

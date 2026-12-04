@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
 const manifests = `apiVersion: v1
@@ -215,6 +217,30 @@ func TestOptionsRefuseRepoURLAsRefRepo(t *testing.T) {
 				t.Errorf("options() = %+v, want --repo-url and the one ref repo carried over", opts)
 			}
 		})
+	}
+}
+
+// TestGroupByName pins that Applications sharing a name, which share a
+// directory, are grouped to be rendered one after another, and that the
+// groups and the Applications in each keep the order of the file.
+func TestGroupByName(t *testing.T) {
+	app := func(name, path string) application.Application {
+		var a application.Application
+		a.Metadata.Name = name
+		a.Spec.Source = &application.Source{Path: path}
+		return a
+	}
+	groups := groupByName([]application.Application{app("b", "1"), app("a", "2"), app("b", "3"), app("c", "4"), app("a", "5")})
+	var got []string
+	for _, group := range groups {
+		var paths []string
+		for _, a := range group {
+			paths = append(paths, a.Metadata.Name+a.Spec.Source.Path)
+		}
+		got = append(got, strings.Join(paths, ","))
+	}
+	if want := []string{"b1,b3", "a2,a5", "c4"}; !slices.Equal(got, want) {
+		t.Errorf("groups = %v, want %v", got, want)
 	}
 }
 

@@ -1,13 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 	"github.com/kazysgurskas/argocd-diff/internal/helm"
@@ -65,7 +68,7 @@ func (r *renderFlags) options() (hydrate.Options, error) {
 		}
 	}
 	return hydrate.Options{
-		ChartsDir:        r.chartsDir,
+		Charts:           helm.NewCharts(r.chartsDir),
 		KubeVersion:      r.kubeVersion,
 		APIVersions:      r.apiVersions,
 		RepoURL:          r.repoURL,
@@ -170,8 +173,10 @@ type renderWarnings struct {
 }
 
 // hydrateTree renders every Application in the file at applications and
-// writes each manifest to out/<application>/<manifest path>. It returns the
-// Applications it read and its warnings, which it also logs.
+// writes each manifest to out/<application>/<manifest path>. It renders
+// Applications in parallel, those with one name one after another, in
+// order, since they share a directory. It returns the Applications it read
+// and its warnings, which it also logs, in the order of the file.
 func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, renderWarnings, error) {
 	var warnings renderWarnings
 	apps, err := application.Load(applications)
@@ -183,40 +188,86 @@ func hydrateTree(applications, out string, opts hydrate.Options) ([]application.
 		return nil, warnings, err
 	}
 
-	for _, app := range apps {
-		name := app.Metadata.Name
-		slog.Info("hydrating application", "application", name)
-		dir := filepath.Join(out, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, warnings, err
-		}
-		rendered, err := hydrate.Render(app, opts)
-		if err != nil {
-			return nil, warnings, fmt.Errorf("hydrate %s: %w", name, err)
-		}
-		for _, s := range rendered.Skipped {
-			slog.Warn("source not rendered", "application", s.Application, "source", s.Source, "reason", s.Reason)
-		}
-		for _, r := range rendered.Repeated {
-			slog.Warn("resource rendered more than once, keeping the last copy", "application", r.Application, "path", r.Path, "count", r.Count)
-		}
-		warnings.skipped = append(warnings.skipped, rendered.Skipped...)
-		warnings.repeated = append(warnings.repeated, rendered.Repeated...)
-		manifests := rendered.Manifests
-		if len(manifests) == 0 {
-			slog.Warn("no manifests rendered", "application", name)
-			continue
-		}
-		for _, m := range manifests {
-			path := filepath.Join(dir, m.Path())
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return nil, warnings, err
+	groups := groupByName(apps)
+	rendered := make([][]hydrate.Rendered, len(groups))
+	g, ctx := errgroup.WithContext(context.Background())
+	g.SetLimit(runtime.GOMAXPROCS(0))
+	for i, group := range groups {
+		g.Go(func() error {
+			for _, app := range group {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				r, err := hydrateApplication(app, out, opts)
+				if err != nil {
+					return err
+				}
+				rendered[i] = append(rendered[i], r)
 			}
-			if err := os.WriteFile(path, []byte(m.Content), 0o644); err != nil {
-				return nil, warnings, err
-			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, warnings, err
+	}
+	for _, group := range rendered {
+		for _, r := range group {
+			warnings.skipped = append(warnings.skipped, r.Skipped...)
+			warnings.repeated = append(warnings.repeated, r.Repeated...)
 		}
-		slog.Info("wrote manifests", "application", name, "count", len(manifests))
 	}
 	return apps, warnings, nil
+}
+
+// groupByName groups apps by name, keeping the order of the file for both
+// the groups and the Applications within each.
+func groupByName(apps []application.Application) [][]application.Application {
+	var groups [][]application.Application
+	index := map[string]int{}
+	for _, app := range apps {
+		i, ok := index[app.Metadata.Name]
+		if !ok {
+			i = len(groups)
+			index[app.Metadata.Name] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], app)
+	}
+	return groups
+}
+
+// hydrateApplication renders app, logs its warnings and writes its
+// manifests to out/<application>/<manifest path>.
+func hydrateApplication(app application.Application, out string, opts hydrate.Options) (hydrate.Rendered, error) {
+	name := app.Metadata.Name
+	slog.Info("hydrating application", "application", name)
+	dir := filepath.Join(out, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return hydrate.Rendered{}, err
+	}
+	rendered, err := hydrate.Render(app, opts)
+	if err != nil {
+		return hydrate.Rendered{}, fmt.Errorf("hydrate %s: %w", name, err)
+	}
+	for _, s := range rendered.Skipped {
+		slog.Warn("source not rendered", "application", s.Application, "source", s.Source, "reason", s.Reason)
+	}
+	for _, r := range rendered.Repeated {
+		slog.Warn("resource rendered more than once, keeping the last copy", "application", r.Application, "path", r.Path, "count", r.Count)
+	}
+	if len(rendered.Manifests) == 0 {
+		slog.Warn("no manifests rendered", "application", name)
+		return rendered, nil
+	}
+	for _, m := range rendered.Manifests {
+		path := filepath.Join(dir, m.Path())
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return hydrate.Rendered{}, err
+		}
+		if err := os.WriteFile(path, []byte(m.Content), 0o644); err != nil {
+			return hydrate.Rendered{}, err
+		}
+	}
+	slog.Info("wrote manifests", "application", name, "count", len(rendered.Manifests))
+	return rendered, nil
 }

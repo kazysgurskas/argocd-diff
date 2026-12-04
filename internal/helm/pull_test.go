@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
@@ -101,13 +103,21 @@ type chartRepository struct {
 	t      *testing.T
 	dir    string
 	server *httptest.Server
+	// downloads counts the chart archives served.
+	downloads atomic.Int32
 }
 
 // newChartRepository serves an empty chart repository until the test ends.
 func newChartRepository(t *testing.T) *chartRepository {
 	t.Helper()
 	r := &chartRepository{t: t, dir: t.TempDir()}
-	r.server = httptest.NewServer(http.FileServer(http.Dir(r.dir)))
+	files := http.FileServer(http.Dir(r.dir))
+	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, ".tgz") {
+			r.downloads.Add(1)
+		}
+		files.ServeHTTP(w, req)
+	}))
 	t.Cleanup(r.server.Close)
 	return r
 }
@@ -192,5 +202,66 @@ func TestPullKeepsChartsByRepositoryAndVersion(t *testing.T) {
 	first.server.Close()
 	if version, _, _ := first.pulled(chartsDir, "0.1.0"); version != "0.1.0" {
 		t.Errorf("cached exact version without the repository: got %s", version)
+	}
+}
+
+// TestPullsOfOneChartAtOnceAllSucceed pins that pulls of one chart into
+// one charts directory may run at the same time: each gets the chart,
+// whichever finishes first.
+func TestPullsOfOneChartAtOnceAllSucceed(t *testing.T) {
+	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
+		t.Setenv(name, t.TempDir())
+	}
+	repository := newChartRepository(t)
+	repository.add("0.1.0", "only")
+	chartsDir := t.TempDir()
+	var wg sync.WaitGroup
+	paths := make([]string, 8)
+	errs := make([]error, len(paths))
+	for i := range paths {
+		wg.Go(func() { paths[i], errs[i] = Pull(chartsDir, repository.server.URL, "web", "0.1.0") })
+	}
+	wg.Wait()
+	for i := range paths {
+		if errs[i] != nil || paths[i] != paths[0] {
+			t.Errorf("pull %d: %q, %v; want %q", i, paths[i], errs[i], paths[0])
+		}
+	}
+}
+
+// TestChartsPullsEachChartOnce pins that a Charts pulls a chart once
+// however many ask for it, at the same time or later, so that every
+// Application naming a version range gets the same chart.
+func TestChartsPullsEachChartOnce(t *testing.T) {
+	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
+		t.Setenv(name, t.TempDir())
+	}
+	repository := newChartRepository(t)
+	repository.add("0.1.0", "first")
+	charts := NewCharts(t.TempDir())
+	var wg sync.WaitGroup
+	paths := make([]string, 8)
+	for i := range paths {
+		wg.Go(func() {
+			path, err := charts.Pull(repository.server.URL, "web", "0.*")
+			if err != nil {
+				t.Error(err)
+			}
+			paths[i] = path
+		})
+	}
+	wg.Wait()
+	repository.add("0.2.0", "second")
+	later, err := charts.Pull(repository.server.URL, "web", "0.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, path := range append(paths, later) {
+		if path != paths[0] || filepath.Base(path) != "0.1.0" {
+			t.Errorf("pull %d got %q, want the one 0.1.0 chart at %q", i, path, paths[0])
+		}
+	}
+	if n := repository.downloads.Load(); n != 1 {
+		t.Errorf("downloaded the chart %d times, want once", n)
 	}
 }
