@@ -64,4 +64,4 @@ jobs:
               targetRevision: 6.7.0
           YAML
           docker run --rm --user "$(id -u):$(id -g)" -v "$work:/work" -w /work "$image" hydrate
-          test -s "$work/rendered/podinfo/podinfo/Deployment/podinfo.yaml"
+          test -s "$work/rendered/podinfo/Deployment/podinfo.yaml"
