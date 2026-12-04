@@ -59,6 +59,50 @@ didn't change. Private chart registries work the same way they do with
 `helm pull`: log in first with `helm registry login` or a Docker credential
 helper.
  
+## Comparison with other tools
+
+[argocd-diff-preview](https://github.com/dag-andersen/argocd-diff-preview)
+and [argo-diff](https://github.com/vince-riv/argo-diff) show the same kind
+of diff on a pull request, but they ask a real Argo CD to render it:
+
+| | How it renders | What it diffs | What it needs |
+|---|---|---|---|
+| argocd-diff | in-process, with the Helm SDK and the kustomize library | base branch against head | the binary, and access to the chart repositories |
+| argocd-diff-preview | Argo CD in a kind cluster it creates, or in a cluster you keep for it | base branch against head | Docker and kind, or a cluster with Argo CD; the Git repository reachable from that cluster |
+| argo-diff | the Argo CD that deploys your Applications | head against what's live in the cluster | that Argo CD and an API token for it, and a GitHub token or App; it runs as a webhook service or a GitHub Action |
+
+Rendering with Argo CD itself is the more faithful approach. Config
+management plugins work, and argocd-diff-preview expands ApplicationSets.
+argocd-diff skips plugin sources and reads Applications only, so an
+ApplicationSet has to be rendered into Applications first. What it gains is
+speed, and it needs no cluster.
+
+### Benchmark
+
+Median wall time of a whole run on generated repositories where the pull
+request changes one Application in ten:
+
+| Tool | Mode | 10 apps | 50 apps | 200 apps | 1,000 apps | 2,000 apps |
+|---|---|---:|---:|---:|---:|---:|
+| argocd-diff | charts cached | **57 ms** | **154 ms** | **552 ms** | **2.5 s** | **5.1 s** |
+| argocd-diff | empty cache | 516 ms | 604 ms | 971 ms | 3.0 s | 5.4 s |
+| argocd-diff | Docker image, charts cached | 208 ms | 293 ms | 639 ms | 2.5 s | 4.4 s |
+| argocd-diff-preview | ephemeral cluster (its default) | 65 s | 64 s | 76 s | 83 s | 100 s |
+| argocd-diff-preview | reused cluster, `server-api` | 1.0 s | 1.7 s | 3.9 s | 16 s | 68 s |
+| argocd-diff-preview | reused cluster, `repo-server-api` | 1.4 s | 4.1 s | 15 s | failed | 257 s |
+| argo-diff | its `argocd` calls, against a running Argo CD | 563 ms | 1.9 s | 8.3 s | 39 s | 87 s |
+
+- The reused-cluster rows and argo-diff don't count the Argo CD that has to
+  stay running between pull requests.
+- argo-diff only runs on a GitHub pull request, so its row times the
+  `argocd` calls it makes, without the GitHub API calls and the comment.
+- `repo-server-api` failed at 1,000 Applications when chart downloads were
+  reset by the Helm repository.
+- argocd-diff used at most 143 MiB of memory. At 2,000 Applications, the
+  kind node of argocd-diff-preview used 6 GiB.
+
+See [test/bench/README.md](test/bench/README.md) to run it yourself.
+
 ## Install
  
 **Prebuilt binary:** download the archive for your platform from the
