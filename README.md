@@ -18,8 +18,9 @@ Applications produce — no ArgoCD server, no cluster, no kubeconfig.
  
 argocd-diff reads your Application resources from a checkout of your GitOps
 repo and renders them the same way ArgoCD's repo server would. Helm charts are
-pulled or read from the checkout and templated with the Helm SDK, directory
-sources are used as-is, and Secret values are redacted. The only network calls
+pulled or read from the checkout and templated with the Helm 4 SDK, the
+Helm major version ArgoCD runs, directory sources are used as-is, and Secret
+values are redacted. The only network calls
 go to the chart repositories your Applications and charts point at, and
 downloaded charts are cached between runs.
  

@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/strvals"
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/chart/common"
+	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
+	"helm.sh/helm/v4/pkg/cli/values"
+	release "helm.sh/helm/v4/pkg/release/v1"
 )
 
 // DefaultKubeVersion is the Kubernetes version charts are rendered for
@@ -30,12 +30,12 @@ type RenderOptions struct {
 	KubeVersion string
 	// ValueFiles are merged in order, so that later files win.
 	ValueFiles []string
-	// Values is YAML merged over the value files, as ArgoCD merges
-	// helm.values or helm.valuesObject.
+	// Values is YAML read as one more value file after ValueFiles, as
+	// ArgoCD passes helm.values or helm.valuesObject.
 	Values string
 	// Set, SetString and SetFile are name=value pairs, as the --set,
 	// --set-string and --set-file flags of `helm template` take them. They
-	// are applied after Values, in that order.
+	// are applied after the value files, in that order.
 	Set, SetString, SetFile []string
 	// SkipCRDs leaves out the chart's crds/ directory, as ArgoCD does for a
 	// source that sets helm.skipCrds.
@@ -48,7 +48,7 @@ type RenderOptions struct {
 // that `helm template --include-crds` prints: the chart's resources, then
 // its hooks, each hook headed by a "# Source:" comment.
 func Render(chartPath string, opts RenderOptions) (string, error) {
-	kube, err := chartutil.ParseKubeVersion(opts.KubeVersion)
+	kube, err := common.ParseKubeVersion(opts.KubeVersion)
 	if err != nil {
 		return "", fmt.Errorf("kubernetes version %q is not of the form X.Y.Z: %w", opts.KubeVersion, err)
 	}
@@ -59,23 +59,28 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 	if constraint := chart.Metadata.KubeVersion; constraint != "" && !chartutil.IsCompatibleRange(constraint, kube.Version) {
 		return "", fmt.Errorf("chart %s requires kubernetes %s, rendering for %s; pass --kube-version", chart.Name(), constraint, kube.Version)
 	}
-	values, err := opts.values()
+	merged, err := opts.mergeValues()
 	if err != nil {
 		return "", err
 	}
 
-	install := action.NewInstall(new(action.Configuration))
-	install.DryRun = true
-	install.ClientOnly = true
+	// These are the settings `helm template` runs the install action with.
+	install := action.NewInstall(action.NewConfiguration())
+	install.DryRunStrategy = action.DryRunClient
+	install.Replace = true
 	install.IncludeCRDs = !opts.SkipCRDs
 	install.ReleaseName = opts.Release
 	install.Namespace = opts.Namespace
 	install.KubeVersion = kube
 	slog.Info("rendering chart", "chart", chart.Name(), "version", chart.Metadata.Version,
 		"release", opts.Release, "namespace", opts.Namespace, "kube_version", kube.Version)
-	rel, err := install.Run(chart, values)
+	released, err := install.Run(chart, merged)
 	if err != nil {
 		return "", fmt.Errorf("render chart %s: %w", chart.Name(), err)
+	}
+	rel, ok := released.(*release.Release)
+	if !ok {
+		return "", fmt.Errorf("render chart %s: unexpected release type %T", chart.Name(), released)
 	}
 
 	// Helm keeps hooks out of the release manifest. `helm template`, which
@@ -97,70 +102,26 @@ func isTestHook(hook *release.Hook) bool {
 	return slices.Contains(hook.Events, release.HookTest)
 }
 
-// values merges the values opts sets in the order `helm template` applies
-// them: the value files, then Values, then the --set, --set-string and
-// --set-file pairs.
-func (opts RenderOptions) values() (map[string]any, error) {
-	values := map[string]any{}
-	for _, file := range opts.ValueFiles {
-		data, err := os.ReadFile(file)
+// mergeValues merges the values opts sets as `helm template` does, with
+// Helm's own parser: the value files and Values in order, then the --set,
+// --set-string and --set-file pairs.
+func (opts RenderOptions) mergeValues() (map[string]any, error) {
+	files := opts.ValueFiles
+	if opts.Values != "" {
+		inline, err := os.CreateTemp("", "argocd-diff-values-*.yaml")
 		if err != nil {
 			return nil, err
 		}
-		fileValues, err := parseValues(data)
+		defer func() { _ = os.Remove(inline.Name()) }()
+		_, err = inline.WriteString(opts.Values)
+		if closeErr := inline.Close(); err == nil {
+			err = closeErr
+		}
 		if err != nil {
-			return nil, fmt.Errorf("parse values file %s: %w", file, err)
+			return nil, fmt.Errorf("write helm values: %w", err)
 		}
-		mergeValues(values, fileValues)
+		files = append(slices.Clip(files), inline.Name())
 	}
-	inline, err := parseValues([]byte(opts.Values))
-	if err != nil {
-		return nil, fmt.Errorf("parse helm values: %w", err)
-	}
-	mergeValues(values, inline)
-	for _, pair := range opts.Set {
-		if err := strvals.ParseInto(pair, values); err != nil {
-			return nil, fmt.Errorf("parse --set %s: %w", pair, err)
-		}
-	}
-	for _, pair := range opts.SetString {
-		if err := strvals.ParseIntoString(pair, values); err != nil {
-			return nil, fmt.Errorf("parse --set-string %s: %w", pair, err)
-		}
-	}
-	readFile := func(path []rune) (any, error) {
-		data, err := os.ReadFile(string(path))
-		return string(data), err
-	}
-	for _, pair := range opts.SetFile {
-		if err := strvals.ParseIntoFile(pair, values, readFile); err != nil {
-			return nil, fmt.Errorf("parse --set-file %s: %w", pair, err)
-		}
-	}
-	return values, nil
-}
-
-// parseValues parses YAML values. It uses yaml.v3 rather than Helm's own
-// parser, which turns every number into a float64, so that large integers
-// render as they are written.
-func parseValues(data []byte) (map[string]any, error) {
-	values := map[string]any{}
-	if err := yaml.Unmarshal(data, &values); err != nil {
-		return nil, err
-	}
-	return values, nil
-}
-
-// mergeValues merges src into dst, map by map, with src winning where both
-// set a key.
-func mergeValues(dst, src map[string]any) {
-	for k, v := range src {
-		if dstMap, ok := dst[k].(map[string]any); ok {
-			if srcMap, ok := v.(map[string]any); ok {
-				mergeValues(dstMap, srcMap)
-				continue
-			}
-		}
-		dst[k] = v
-	}
+	options := values.Options{ValueFiles: files, Values: opts.Set, StringValues: opts.SetString, FileValues: opts.SetFile}
+	return options.MergeValues(nil)
 }

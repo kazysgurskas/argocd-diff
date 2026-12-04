@@ -4,13 +4,15 @@ package helm
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/registry"
 )
 
 // Pull downloads chart name at version from repoURL into
@@ -42,8 +44,17 @@ func Pull(chartsDir, repoURL, name, version string) (string, error) {
 		return "", err
 	}
 
-	pull := action.NewPullWithOpts(action.WithConfig(new(action.Configuration)))
-	pull.Settings = cli.New()
+	settings := cli.New()
+	// Helm keeps every chart it downloads in a content cache. Charts pulled
+	// here are kept in chartsDir instead, so the cache is scratch.
+	settings.ContentCache = filepath.Join(untarDir, "content")
+	registryClient, err := newRegistryClient(settings)
+	if err != nil {
+		return "", err
+	}
+	pull := action.NewPull(action.WithConfig(action.NewConfiguration()))
+	pull.SetRegistryClient(registryClient)
+	pull.Settings = settings
 	pull.Version = version
 	pull.Untar = true
 	pull.UntarDir = untarDir
@@ -79,4 +90,18 @@ func isOCI(repoURL string) bool {
 	}
 	host, _, _ := strings.Cut(repoURL, "/")
 	return strings.Contains(host, ".")
+}
+
+// newRegistryClient returns a client for OCI registries that logs in with
+// the credentials `helm registry login` stores, as the helm command does.
+func newRegistryClient(settings *cli.EnvSettings) (*registry.Client, error) {
+	client, err := registry.NewClient(
+		registry.ClientOptEnableCache(true),
+		registry.ClientOptWriter(io.Discard),
+		registry.ClientOptCredentialsFile(settings.RegistryConfig),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create registry client: %w", err)
+	}
+	return client, nil
 }
