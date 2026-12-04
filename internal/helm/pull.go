@@ -6,25 +6,43 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"helm.sh/helm/v4/pkg/action"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/registry"
 )
 
-// Pull downloads chart name at version from repoURL into
-// chartsDir/<version>/<name> and returns that path. A chart already there
-// is not downloaded again. repoURL is an HTTP(S) chart repository or an OCI
-// registry path, with or without the oci:// scheme.
+// Pull returns the directory of chart name at version from repoURL, kept
+// in chartsDir/<repository>/<name>/<version>, where repositoryDir names
+// the repository. repoURL is an HTTP(S) chart repository or an OCI registry
+// path, with or without the oci:// scheme.
+//
+// A chart at an exact version that is already kept is not downloaded
+// again. A version range, or no version, which means the latest, is
+// resolved on every call, as ArgoCD resolves it, and the chart is kept
+// under the version it resolves to.
 func Pull(chartsDir, repoURL, name, version string) (string, error) {
-	dir := filepath.Join(chartsDir, version)
-	path := filepath.Join(dir, name)
-	if _, err := os.Stat(path); err == nil {
-		slog.Info("chart already pulled", "chart", name, "version", version, "path", path)
-		return path, nil
+	repository, err := repositoryDir(repoURL)
+	if err != nil {
+		return "", err
+	}
+	if !isPathElement(name) {
+		return "", fmt.Errorf("chart name %q is not a single path element", name)
+	}
+	dir := filepath.Join(chartsDir, repository, name)
+	exact := isExactVersion(version)
+	if exact {
+		path := filepath.Join(dir, version)
+		if _, err := os.Stat(path); err == nil {
+			slog.Info("chart already pulled", "chart", name, "version", version, "path", path)
+			return path, nil
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -60,22 +78,76 @@ func Pull(chartsDir, repoURL, name, version string) (string, error) {
 	pull.UntarDir = untarDir
 
 	ref := name
-	switch {
-	case isOCI(repoURL):
+	if isOCI(repoURL) {
 		ref = "oci://" + strings.TrimPrefix(repoURL, "oci://") + "/" + name
-	case strings.HasPrefix(repoURL, "https://") || strings.HasPrefix(repoURL, "http://"):
+	} else {
 		pull.RepoURL = repoURL
-	default:
-		return "", fmt.Errorf("chart repository %q is neither an http(s) URL nor an OCI registry", repoURL)
 	}
 	slog.Info("pulling chart", "repo", repoURL, "chart", name, "version", version)
 	if _, err := pull.Run(ref); err != nil {
 		return "", fmt.Errorf("pull %s %s from %s: %w", name, version, repoURL, err)
 	}
-	if err := os.Rename(filepath.Join(scratch, name), path); err != nil {
+	pulled := filepath.Join(scratch, name)
+	resolved := version
+	if !exact {
+		metadata, err := chartutil.LoadChartfile(filepath.Join(pulled, "Chart.yaml"))
+		if err != nil {
+			return "", fmt.Errorf("read the version of %s: %w", name, err)
+		}
+		resolved = metadata.Version
+		if !isPathElement(resolved) {
+			return "", fmt.Errorf("chart %s has version %q, which is not a single path element", name, resolved)
+		}
+		slog.Info("resolved chart version", "chart", name, "version", version, "resolved", resolved)
+	}
+	path := filepath.Join(dir, resolved)
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	if err := os.Rename(pulled, path); err != nil {
 		return "", fmt.Errorf("move %s into place: %w", name, err)
 	}
 	return path, nil
+}
+
+// repositoryDir is the directory, relative to the charts directory, that
+// charts from repoURL are kept in: the scheme, oci for a registry, then the
+// host and the path, so that no two repositories share it. A colon before
+// a port becomes an underscore. A repository whose path would leave that
+// directory is refused.
+func repositoryDir(repoURL string) (string, error) {
+	scheme, rest := "oci", strings.TrimPrefix(repoURL, "oci://")
+	if !isOCI(repoURL) {
+		u, err := url.Parse(repoURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return "", fmt.Errorf("chart repository %q is neither an http(s) URL nor an OCI registry", repoURL)
+		}
+		scheme, rest = u.Scheme, u.Host+u.Path
+	}
+	elements := []string{scheme}
+	for _, element := range strings.Split(strings.ReplaceAll(rest, ":", "_"), "/") {
+		if element == "" {
+			continue
+		}
+		if !isPathElement(element) {
+			return "", fmt.Errorf("chart repository %q has a path that leaves its directory", repoURL)
+		}
+		elements = append(elements, element)
+	}
+	return filepath.Join(elements...), nil
+}
+
+// isPathElement reports whether s can name one directory: it is neither
+// empty, . nor .., and holds no path separator.
+func isPathElement(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+// isExactVersion reports whether version names one chart version, X.Y.Z
+// with an optional leading v, rather than a range or the latest.
+func isExactVersion(version string) bool {
+	_, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	return err == nil
 }
 
 // isOCI reports whether repoURL names an OCI registry: an oci:// URL, or a
