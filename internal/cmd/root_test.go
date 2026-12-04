@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -99,7 +100,22 @@ func TestRootMatchesGolden(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
+	replaceRedactions(t, filepath.Join(out, "rendered"))
 	checkGolden(t, filepath.Join("testdata", "golden"), out)
+}
+
+// redaction matches what stands in for a Secret value: an HMAC with a key
+// that is new on every run.
+var redaction = regexp.MustCompile(`\*\*\*REDACTED:[0-9a-f]{8}\*\*\*`)
+
+// replaceRedactions replaces the HMAC in every redacted Secret value under
+// dir with a placeholder, so that the files are the same on every run.
+// Whether a value changed still shows in the summary.
+func replaceRedactions(t *testing.T, dir string) {
+	t.Helper()
+	for path, content := range readTree(t, dir) {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(path)), redaction.ReplaceAllString(content, "***REDACTED:hmac***"))
+	}
 }
 
 // serveCharts packages every chart under dir into a Helm repository, serves

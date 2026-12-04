@@ -43,6 +43,10 @@ type Options struct {
 	// as ArgoCD passes those the destination cluster serves, unless a
 	// source sets its own.
 	APIVersions []string
+	// RedactionKey keys the HMAC that stands in for each Secret value, so
+	// that a value changed between two renders made with one key shows as
+	// changed. Empty replaces every value with ***REDACTED***.
+	RedactionKey []byte
 	// Kustomize carries the `kustomize build` flags for Kustomize sources.
 	Kustomize kustomize.BuildOptions
 	// SkipUnrenderable logs and skips a source instead of failing the render
@@ -161,7 +165,7 @@ func Render(app application.Application, opts Options) (Rendered, error) {
 		if reason != "" {
 			skipped = append(skipped, SkippedSource{Application: name, Source: source.String(), Reason: reason})
 		}
-		parsed, err := parseManifests(stream)
+		parsed, err := parseManifests(stream, opts.RedactionKey)
 		if err != nil {
 			return Rendered{}, err
 		}

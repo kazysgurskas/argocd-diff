@@ -21,6 +21,11 @@ type MarkdownOptions struct {
 // it zero.
 const DefaultCollapseAfter = 8
 
+// maxTableRows is how many applications the summary's table lists. It
+// keeps the summary of a change to very many applications within the
+// 65,536 characters GitHub allows in a comment.
+const maxTableRows = 300
+
 // maxWarningsListed is how many entries each list of the warning block
 // holds before it refers to the report for the rest.
 const maxWarningsListed = 20
@@ -64,11 +69,14 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 	}
 	b.WriteString("| Application | Project | Cluster | Added | Modified | Deleted | Lines |\n")
 	b.WriteString("|---|---|---|---:|---:|---:|---:|\n")
-	for _, r := range rows {
+	for _, r := range rows[:min(len(rows), maxTableRows)] {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | +%d / −%d |\n",
 			cell(r.app), cell(r.project), cell(r.cluster),
 			blankZero(r.added), blankZero(r.modified), blankZero(r.deleted),
 			r.additions, r.deletions)
+	}
+	if hidden := len(rows) - maxTableRows; hidden > 0 {
+		fmt.Fprintf(&b, "\nThe report lists %s.\n", plural(hidden, "more application"))
 	}
 	if collapse {
 		b.WriteString("\n</details>\n")

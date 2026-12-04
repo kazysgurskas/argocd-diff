@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -114,6 +115,10 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 		if err != nil {
 			return err
 		}
+		// One key for both sides, so that a Secret value shows as changed
+		// only when it changed, and a new one for every run, so that values
+		// can't be compared across runs.
+		opts.RedactionKey = []byte(rand.Text())
 		var baseApps, headApps diff.Applications
 		var baseWarnings, headWarnings renderWarnings
 		if baseDir, baseApps, baseWarnings, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
