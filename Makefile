@@ -40,3 +40,11 @@ docker: ## Build an image for this machine, from a binary laid out as GoReleaser
 .PHONY: smoke
 smoke: build ## Hydrate and diff the example in test/smoke/
 	./test/smoke/run.sh
+
+.PHONY: bench
+bench: ## Run the Go benchmarks
+	go test -run '^$$' -bench . -benchmem ./...
+
+.PHONY: bench-tools
+bench-tools: ## Time argocd-diff against argocd-diff-preview and argo-diff, see test/bench/
+	./test/bench/run.sh

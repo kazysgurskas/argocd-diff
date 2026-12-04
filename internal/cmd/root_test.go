@@ -120,7 +120,7 @@ func replaceRedactions(t *testing.T, dir string) {
 
 // serveCharts packages every chart under dir into a Helm repository, serves
 // it over HTTP until the test ends, and returns its URL.
-func serveCharts(t *testing.T, dir string) string {
+func serveCharts(t testing.TB, dir string) string {
 	t.Helper()
 	repositoryDir := t.TempDir()
 	server := httptest.NewServer(http.FileServer(http.Dir(repositoryDir)))
