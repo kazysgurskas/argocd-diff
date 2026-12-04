@@ -35,6 +35,8 @@ them, and produces:
 - Helm charts from HTTP and OCI repositories
 - Helm charts at a path in the repository, with their dependencies built as
   `helm dependency build` would
+- Helm hooks and CRDs, rendered as `helm template --include-crds` prints
+  them, with the `helm.skipCrds` and `helm.skipTests` settings
 - Directories of plain manifests
 - Kustomizations, built with the kustomize library, with the `kustomize:`
   settings ArgoCD applies: `namePrefix`, `nameSuffix`, `namespace`,

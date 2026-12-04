@@ -1,0 +1,15 @@
+---
+# Source: webapp/templates/tests/connection-test.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: webapp-connection-test
+  namespace: webapp
+  annotations:
+    helm.sh/hook: test
+spec:
+  restartPolicy: Never
+  containers:
+    - name: wget
+      image: busybox:1.37
+      args: ["wget", "-qO-", "http://webapp"]

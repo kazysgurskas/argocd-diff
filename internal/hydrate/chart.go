@@ -46,11 +46,11 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	if err != nil {
 		return "", err
 	}
-	stream, err := helm.Render(path, release, namespace, opts.KubeVersion, files)
-	if err != nil {
-		return "", err
+	render := helm.RenderOptions{Release: release, Namespace: namespace, KubeVersion: opts.KubeVersion, ValueFiles: files}
+	if source.Helm != nil {
+		render.SkipCRDs, render.SkipTests = source.Helm.SkipCRDs, source.Helm.SkipTests
 	}
-	return strings.TrimSpace(stream), nil
+	return helm.Render(path, render)
 }
 
 // valueFiles resolves the source's valueFiles entries the way ArgoCD does

@@ -82,6 +82,48 @@ func TestRenderChartFromPath(t *testing.T) {
 	}
 }
 
+// TestRenderChartHooksAndSkips pins that a chart's hooks are rendered as
+// manifests of their own, and that helm.skipCrds and helm.skipTests leave
+// out its CRDs and test hooks, as in ArgoCD.
+func TestRenderChartHooksAndSkips(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"charts/hooked/Chart.yaml":               "apiVersion: v2\nname: hooked\nversion: 0.1.0\n",
+		"charts/hooked/crds/crd.yaml":            "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: widgets.example.com\n",
+		"charts/hooked/templates/configmap.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n",
+		"charts/hooked/templates/migrate.yaml":   "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  annotations:\n    helm.sh/hook: post-upgrade\n",
+		"charts/hooked/templates/test.yaml":      "apiVersion: v1\nkind: Pod\nmetadata:\n  name: test\n  annotations:\n    helm.sh/hook: test\n",
+	})
+	tests := []struct {
+		name  string
+		helm  *application.HelmSource
+		kinds []string
+	}{
+		{name: "by default", kinds: []string{"ConfigMap", "CustomResourceDefinition", "Job", "Pod"}},
+		{name: "skipCrds", helm: &application.HelmSource{SkipCRDs: true}, kinds: []string{"ConfigMap", "Job", "Pod"}},
+		{name: "skipTests", helm: &application.HelmSource{SkipTests: true}, kinds: []string{"ConfigMap", "CustomResourceDefinition", "Job"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var app application.Application
+			app.Metadata.Name = "hooked"
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/hooked", Helm: tt.helm}
+			manifests, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kinds []string
+			for _, m := range manifests {
+				kinds = append(kinds, m.Kind)
+			}
+			slices.Sort(kinds)
+			if !slices.Equal(kinds, tt.kinds) {
+				t.Errorf("rendered kinds %v, want %v", kinds, tt.kinds)
+			}
+		})
+	}
+}
+
 // TestRenderResolvesAnyRefName pins that $<ref>/ works for every ref name,
 // not only values, and that the path after it is relative to the checkout.
 func TestRenderResolvesAnyRefName(t *testing.T) {

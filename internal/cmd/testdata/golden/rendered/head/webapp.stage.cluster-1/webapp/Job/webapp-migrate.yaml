@@ -1,0 +1,18 @@
+---
+# Source: webapp/templates/migrate-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: webapp-migrate
+  namespace: webapp
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: "registry.example.com/webapp:1.1.0"
+          args: ["migrate"]
