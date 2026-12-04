@@ -49,9 +49,11 @@ them, and produces:
   `components`
 - Single-source and multi-source Applications, with `$<ref>/…` value files
   lent by any `ref` source
-Plugin sources aren't rendered; they're skipped with a warning. Private chart
-registries work the same way they do with `helm pull`: log in first with
-`helm registry login` or a Docker credential helper.
+Plugin sources aren't rendered; they're skipped, and the report and the
+summary list them, so a source that wasn't rendered can't pass for one that
+didn't change. Private chart registries work the same way they do with
+`helm pull`: log in first with `helm registry login` or a Docker credential
+helper.
  
 ## Install
  
@@ -132,7 +134,8 @@ A few things worth knowing:
   `ref` sources disagree about the checkout, and a `kustomize:` label or
   annotation that the kustomization already sets without the force setting.
   Failing makes sure a broken Application doesn't show up as "no changes".
-  Use `--skip-unrenderable` to log and skip these sources instead. Charts
+  Use `--skip-unrenderable` to skip these sources instead; the report and
+  the summary list them with the reason. Charts
   that fail to template, and kustomizations that fail to build, still fail
   the run either way.
 - **Changing inputs and outputs:** use `--base`, `--head` and
@@ -244,6 +247,7 @@ grouped by application. You get:
   after a chart bump on many clusters, each one says so and the report can
   close all but the first
 - a link to each file: the address bar follows the file you jump to
+- a warning that lists the sources that weren't rendered, and why
 - dark mode and keyboard navigation
 
 The page loads nothing from the network, fonts included.
@@ -292,8 +296,11 @@ and fast. Secrets are already redacted before the diff is made.
 - a totals line, e.g. "11 manifests changed: 4 added, 6 modified, 1 deleted"
 - a table with one row per application, project and cluster (collapsed if it
   has more than eight rows)
+- a warning that lists the sources that weren't rendered, and why, with the
+  first twenty in the summary and the rest in the report
+
 If the PR doesn't change any rendered output, the summary says so in one
-line.
+line, followed by that warning when there is one.
  
 ## Diffing previously rendered trees
  

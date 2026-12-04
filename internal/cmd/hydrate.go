@@ -155,34 +155,40 @@ func runHydrate(o *hydrateOptions) error {
 	if err != nil {
 		return err
 	}
-	_, err = hydrateTree(o.applications, o.renderedDir, opts)
+	_, _, err = hydrateTree(o.applications, o.renderedDir, opts)
 	return err
 }
 
 // hydrateTree renders every Application in the file at applications and
 // writes each manifest to out/<application>/<manifest path>. It returns the
-// Applications it read.
-func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, error) {
+// Applications it read and the sources it left out, which it logs as
+// warnings.
+func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, []hydrate.SkippedSource, error) {
 	apps, err := application.Load(applications)
 	if err != nil {
-		return nil, fmt.Errorf("load applications: %w", err)
+		return nil, nil, fmt.Errorf("load applications: %w", err)
 	}
 	slog.Info("loaded applications", "path", applications, "count", len(apps))
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var skipped []hydrate.SkippedSource
 
 	for _, app := range apps {
 		name := app.Metadata.Name
 		slog.Info("hydrating application", "application", name)
 		dir := filepath.Join(out, name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		manifests, err := hydrate.Render(app, opts)
+		manifests, left, err := hydrate.Render(app, opts)
 		if err != nil {
-			return nil, fmt.Errorf("hydrate %s: %w", name, err)
+			return nil, nil, fmt.Errorf("hydrate %s: %w", name, err)
 		}
+		for _, s := range left {
+			slog.Warn("source not rendered", "application", s.Application, "source", s.Source, "reason", s.Reason)
+		}
+		skipped = append(skipped, left...)
 		if len(manifests) == 0 {
 			slog.Warn("no manifests rendered", "application", name)
 			continue
@@ -190,13 +196,13 @@ func hydrateTree(applications, out string, opts hydrate.Options) ([]application.
 		for _, m := range manifests {
 			path := filepath.Join(dir, m.Path())
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if err := os.WriteFile(path, []byte(m.Content), 0o644); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		slog.Info("wrote manifests", "application", name, "count", len(manifests))
 	}
-	return apps, nil
+	return apps, skipped, nil
 }

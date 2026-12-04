@@ -3,6 +3,7 @@ package hydrate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,7 +85,7 @@ func TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory(t *testing.T) {
 		{RepoURL: "https://github.com/example/gitops", Path: "dir", Directory: &application.DirectorySource{}},
 		{RepoURL: "https://github.com/example/gitops", Path: "apps/web"},
 	}
-	manifests, err := Render(app, Options{Root: root})
+	manifests, _, err := Render(app, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "k"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/gitops", Path: "apps/k"}
-	manifests, err := Render(app, Options{Root: root})
+	manifests, _, err := Render(app, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	}
 
 	app.Spec.Source.Kustomize = &application.KustomizeSource{NamePrefix: "stage-"}
-	manifests, err = Render(app, Options{Root: root})
+	manifests, _, err = Render(app, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,28 +124,27 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	}
 }
 
-// TestRenderSkipsPluginWithWarning pins that a plugin source, the one kind
-// not rendered, is skipped with a warning rather than refused.
-func TestRenderSkipsPluginWithWarning(t *testing.T) {
-	logs := captureLogs(t)
+// TestRenderLeavesOutPluginSources pins that a plugin source, the one kind
+// not rendered, is left out and returned with the reason rather than
+// refused.
+func TestRenderLeavesOutPluginSources(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "p"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/gitops", Path: "apps/p", Plugin: &application.PluginSource{}}
-	manifests, err := Render(app, Options{Root: t.TempDir()})
+	manifests, skipped, err := Render(app, Options{Root: t.TempDir()})
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("manifests = %+v, err = %v; want none and nil", manifests, err)
 	}
-	for _, want := range []string{"level=WARN", "kind=Plugin", "application=p"} {
-		if !strings.Contains(logs.String(), want) {
-			t.Errorf("log lacks %q:\n%s", want, logs.String())
-		}
+	want := []SkippedSource{{Application: "p", Source: "https://github.com/example/gitops path apps/p", Reason: "Plugin sources are not rendered"}}
+	if !slices.Equal(skipped, want) {
+		t.Errorf("skipped = %+v, want %+v", skipped, want)
 	}
 }
 
 // TestRenderSkipsPathSourcesFromAnotherRepository pins that a path source,
 // whether a directory or a chart, from a repository other than the values
-// source's is not looked for in the checkout: it is skipped with a warning
-// and the other sources still render. The repository is matched ignoring
+// source's is not looked for in the checkout: it is left out, and returned
+// with the reason, and the other sources still render. The repository is matched ignoring
 // case and a .git suffix.
 func TestRenderSkipsPathSourcesFromAnotherRepository(t *testing.T) {
 	root := t.TempDir()
@@ -158,18 +158,20 @@ func TestRenderSkipsPathSourcesFromAnotherRepository(t *testing.T) {
 		{RepoURL: "https://github.com/example/gitops", Ref: "values"},
 	}
 
-	logs := captureLogs(t)
-	manifests, err := Render(app, Options{Root: root})
+	manifests, skipped, err := Render(app, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(manifests) != 1 || manifests[0].Name != "a" {
 		t.Errorf("manifests = %+v", manifests)
 	}
-	for _, want := range []string{"level=WARN", "application=web", "repo=https://github.com/example/ip-lists", "path=kubernetes", "repo=https://github.com/example/charts", "path=charts/web"} {
-		if !strings.Contains(logs.String(), want) {
-			t.Errorf("log lacks %q:\n%s", want, logs.String())
-		}
+	const reason = "its repository is not the checkout's, https://github.com/example/gitops"
+	want := []SkippedSource{
+		{Application: "web", Source: "https://github.com/example/ip-lists path kubernetes", Reason: reason},
+		{Application: "web", Source: "https://github.com/example/charts path charts/web", Reason: reason},
+	}
+	if !slices.Equal(skipped, want) {
+		t.Errorf("skipped = %+v, want %+v", skipped, want)
 	}
 }
 
@@ -183,7 +185,7 @@ func TestRenderReadsDirectorySourcesWithoutValuesSource(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "web"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/ip-lists", Path: "apps/web", Directory: &application.DirectorySource{}}
-	manifests, err := Render(app, Options{Root: root})
+	manifests, _, err := Render(app, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}

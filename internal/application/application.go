@@ -366,3 +366,17 @@ func (s *Source) ReleaseName(fallback string) string {
 	}
 	return fallback
 }
+
+// String names the source by its repository and its chart and version, its
+// path, or else its ref.
+func (s *Source) String() string {
+	switch {
+	case s.Chart != "":
+		return strings.TrimSpace(s.RepoURL + " chart " + s.Chart + " " + s.TargetRevision)
+	case s.Path != "":
+		return s.RepoURL + " path " + s.Path
+	case s.Ref != "":
+		return s.RepoURL + " ref " + s.Ref
+	}
+	return s.RepoURL
+}

@@ -1,6 +1,7 @@
 package report
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -87,5 +88,61 @@ func TestMarkdownCollapsesLargeTables(t *testing.T) {
 	out = render(t, r, MarkdownOptions{CollapseAfter: -1})
 	if strings.Contains(out, "<details>") {
 		t.Errorf("table collapsed with CollapseAfter -1:\n%s", out)
+	}
+}
+
+// TestMarkdownWarnsAboutSkippedSources pins that sources that were not
+// rendered are listed in a warning, whether or not anything changed, with
+// the side they were left out of when it is only one, a reason that spans
+// lines kept on one, and a long list cut short.
+func TestMarkdownWarnsAboutSkippedSources(t *testing.T) {
+	skipped := []diff.SkippedSource{
+		{App: "web", Source: "https://github.com/example/gitops path apps/web", Reason: "Plugin sources are not rendered", Base: true, Head: true},
+		{App: "web", Source: "https://github.com/example/other path charts/web", Reason: "its repository is not the checkout's", Head: true},
+		{App: "jobs", Reason: "multiple sources have ref \"values\"\nsecond line", Base: true},
+	}
+	for _, tt := range []struct {
+		name   string
+		result *diff.Result
+	}{
+		{name: "no changes", result: &diff.Result{Skipped: skipped}},
+		{name: "changes", result: &diff.Result{
+			Files:   []diff.File{file("web", "prod", "euw2", "web", "Deployment", "web", diff.StatusModified, 1, 1)},
+			Skipped: skipped, Modified: 1, Additions: 1, Deletions: 1,
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := render(t, tt.result, MarkdownOptions{})
+			for _, want := range []string{
+				"\n> [!WARNING]\n> **3 sources not rendered**, so their changes don't show here:\n",
+				"> - `web` `https://github.com/example/gitops path apps/web`: Plugin sources are not rendered\n",
+				"> - `web` `https://github.com/example/other path charts/web`: its repository is not the checkout's (head only)\n",
+				"> - `jobs`: multiple sources have ref \"values\" second line (base only)\n",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
+			}
+		})
+	}
+
+	var many []diff.SkippedSource
+	for i := range maxSkippedListed + 3 {
+		many = append(many, diff.SkippedSource{App: fmt.Sprintf("app-%02d", i), Reason: "Plugin sources are not rendered", Base: true, Head: true})
+	}
+	out := render(t, &diff.Result{Skipped: many}, MarkdownOptions{})
+	if got := strings.Count(out, "\n> - `app-"); got != maxSkippedListed {
+		t.Errorf("listed %d sources, want %d:\n%s", got, maxSkippedListed, out)
+	}
+	if !strings.Contains(out, "> - and 3 more, listed in the report\n") {
+		t.Errorf("no pointer to the rest:\n%s", out)
+	}
+
+	out = render(t, &diff.Result{Skipped: many[:1]}, MarkdownOptions{})
+	if !strings.Contains(out, "**1 source not rendered**, so its changes don't show here:") {
+		t.Errorf("singular wording:\n%s", out)
+	}
+	if out := render(t, &diff.Result{}, MarkdownOptions{}); strings.Contains(out, "[!WARNING]") {
+		t.Errorf("a warning without skipped sources:\n%s", out)
 	}
 }

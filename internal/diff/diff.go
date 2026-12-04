@@ -75,6 +75,21 @@ type File struct {
 	HeadText []string `json:"head,omitempty"`
 }
 
+// SkippedSource is a source of an Application that was not rendered on
+// one side or both, so the comparison cannot show what changed in it.
+type SkippedSource struct {
+	// App is the name of the Application the source belongs to.
+	App string `json:"app"`
+	// Source names the source. It is empty when the whole Application was
+	// not rendered.
+	Source string `json:"source,omitempty"`
+	// Reason says why the source was not rendered.
+	Reason string `json:"reason"`
+	// Base and Head say on which side the source was not rendered.
+	Base bool `json:"base,omitempty"`
+	Head bool `json:"head,omitempty"`
+}
+
 // Result is the comparison of two trees.
 type Result struct {
 	Files     []File `json:"files"`
@@ -83,6 +98,8 @@ type Result struct {
 	Added     int    `json:"added"`
 	Deleted   int    `json:"deleted"`
 	Modified  int    `json:"modified"`
+	// Skipped is Options.Skipped, carried to the report.
+	Skipped []SkippedSource `json:"skipped,omitempty"`
 }
 
 // Options tune a comparison. The zero value asks for no context and no full
@@ -99,6 +116,9 @@ type Options struct {
 	// Application, by name, for the resources rendered under its directory.
 	// Nil leaves those fields empty.
 	Applications Applications
+	// Skipped lists the sources that were not rendered into the trees, for
+	// the report to warn about.
+	Skipped []SkippedSource
 }
 
 // Defaults for Options, used by the command line.
@@ -151,7 +171,7 @@ func Compare(baseDir, headDir string, opts Options) (*Result, error) {
 	}
 	sort.Strings(sorted)
 
-	result := &Result{}
+	result := &Result{Skipped: opts.Skipped}
 	for _, p := range sorted {
 		b, inBase := base[p]
 		h, inHead := head[p]

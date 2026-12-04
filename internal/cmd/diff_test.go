@@ -4,8 +4,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kazysgurskas/argocd-diff/internal/diff"
+	"github.com/kazysgurskas/argocd-diff/internal/hydrate"
 )
 
 func TestPRNumberFromRef(t *testing.T) {
@@ -101,6 +105,27 @@ func TestRootDiffsRenderedTrees(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(md), "**1 manifest changed**") {
 		t.Errorf("summary:\n%s", md)
+	}
+}
+
+// TestSkippedSources pins that the sources left out of base and of head
+// are merged into one sorted list, with a source left out of both for the
+// same reason listed once and marked for both sides.
+func TestSkippedSources(t *testing.T) {
+	plugin := hydrate.SkippedSource{Application: "web", Source: "https://github.com/example/gitops path apps/web", Reason: "Plugin sources are not rendered"}
+	foreign := hydrate.SkippedSource{Application: "web", Source: "https://github.com/example/other path charts/web", Reason: "its repository is not the checkout's"}
+	refs := hydrate.SkippedSource{Application: "jobs", Reason: "multiple sources have ref"}
+	got := skippedSources([]hydrate.SkippedSource{plugin, refs}, []hydrate.SkippedSource{foreign, plugin})
+	want := []diff.SkippedSource{
+		{App: "jobs", Reason: refs.Reason, Base: true},
+		{App: "web", Source: plugin.Source, Reason: plugin.Reason, Base: true, Head: true},
+		{App: "web", Source: foreign.Source, Reason: foreign.Reason, Head: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("skippedSources() = %+v, want %+v", got, want)
+	}
+	if got := skippedSources(nil, nil); len(got) != 0 {
+		t.Errorf("skippedSources(nil, nil) = %+v, want none", got)
 	}
 }
 
