@@ -1,0 +1,13 @@
+---
+# Source: webapp/templates/servicemonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: webapp
+  namespace: webapp
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: webapp
+  endpoints:
+    - port: http

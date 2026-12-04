@@ -177,6 +177,57 @@ data:
 	}
 }
 
+// TestRenderChartVersions pins that a chart is rendered for the cluster's
+// Kubernetes and API versions from Options, and that a source's
+// helm.kubeVersion and helm.apiVersions replace them, as in ArgoCD.
+func TestRenderChartVersions(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"charts/web/Chart.yaml": "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+		"charts/web/templates/configmap.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web
+data:
+  kube: {{ .Capabilities.KubeVersion.Version }}
+  monitoring: {{ .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" | quote }}
+  example: {{ .Capabilities.APIVersions.Has "example.com/v1" | quote }}
+`,
+	})
+	opts := Options{Root: root, KubeVersion: "1.35.6", APIVersions: []string{"monitoring.coreos.com/v1"}}
+	tests := []struct {
+		name string
+		helm *application.HelmSource
+		want []string
+	}{
+		{
+			name: "the cluster's",
+			want: []string{"kube: v1.35.6", `monitoring: "true"`, `example: "false"`},
+		},
+		{
+			name: "the source's own",
+			helm: &application.HelmSource{KubeVersion: "1.30.0", APIVersions: []string{"example.com/v1"}},
+			want: []string{"kube: v1.30.0", `monitoring: "false"`, `example: "true"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var app application.Application
+			app.Metadata.Name = "web"
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: tt.helm}
+			manifests, err := Render(app, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(manifests[0].Content, want) {
+					t.Errorf("missing %q in:\n%s", want, manifests[0].Content)
+				}
+			}
+		})
+	}
+}
+
 // TestRenderResolvesAnyRefName pins that $<ref>/ works for every ref name,
 // not only values, and that the path after it is relative to the checkout.
 func TestRenderResolvesAnyRefName(t *testing.T) {

@@ -22,6 +22,7 @@ const defaultChartsDir = "cache"
 // renderFlags are the flags both commands take to render Applications.
 type renderFlags struct {
 	kubeVersion           string
+	apiVersions           []string
 	chartsDir             string
 	repoURL               string
 	refRepos              []string
@@ -33,6 +34,8 @@ type renderFlags struct {
 func addRenderFlags(cmd *cobra.Command, r *renderFlags) {
 	f := cmd.Flags()
 	f.StringVar(&r.kubeVersion, "kube-version", helm.DefaultKubeVersion, "Kubernetes version to render Helm charts for")
+	f.StringSliceVar(&r.apiVersions, "api-versions", nil,
+		"API versions the clusters serve beyond Kubernetes' own, as group/version or group/version/Kind, which charts see in .Capabilities.APIVersions; may be repeated or comma-separated")
 	f.StringVar(&r.chartsDir, "charts-dir", defaultChartsDir, "Directory pulled Helm charts are kept in between runs")
 	f.StringVar(&r.repoURL, "repo-url", "",
 		"URL of the repository the checkout is of, which tells $<ref>/ value files and paths from other repositories apart (default: the repository the Application's ref sources name)")
@@ -64,6 +67,7 @@ func (r *renderFlags) options() (hydrate.Options, error) {
 	return hydrate.Options{
 		ChartsDir:        r.chartsDir,
 		KubeVersion:      r.kubeVersion,
+		APIVersions:      r.apiVersions,
 		RepoURL:          r.repoURL,
 		RefRepos:         refRepos,
 		Kustomize:        build,

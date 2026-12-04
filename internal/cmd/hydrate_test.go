@@ -4,8 +4,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 const manifests = `apiVersion: v1
@@ -212,6 +215,25 @@ func TestOptionsRefuseRepoURLAsRefRepo(t *testing.T) {
 				t.Errorf("options() = %+v, want --repo-url and the one ref repo carried over", opts)
 			}
 		})
+	}
+}
+
+// TestAPIVersionsFlag pins that --api-versions may be repeated, may hold
+// several comma-separated versions, and reaches the render options.
+func TestAPIVersionsFlag(t *testing.T) {
+	var flags renderFlags
+	cmd := &cobra.Command{}
+	addRenderFlags(cmd, &flags)
+	if err := cmd.ParseFlags([]string{"--api-versions", "a.example.com/v1,b.example.com/v1", "--api-versions", "c.example.com/v1/Widget"}); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := flags.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a.example.com/v1", "b.example.com/v1", "c.example.com/v1/Widget"}
+	if !slices.Equal(opts.APIVersions, want) {
+		t.Errorf("APIVersions = %v, want %v", opts.APIVersions, want)
 	}
 }
 

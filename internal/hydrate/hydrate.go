@@ -36,8 +36,14 @@ type Options struct {
 	RefRepos map[string]string
 	// ChartsDir is where pulled charts are kept between runs.
 	ChartsDir string
-	// KubeVersion is the Kubernetes version charts are rendered for.
+	// KubeVersion is the Kubernetes version charts are rendered for, as
+	// ArgoCD renders for the destination cluster's, unless a source sets
+	// its own.
 	KubeVersion string
+	// APIVersions are the API versions charts see beyond Kubernetes' own,
+	// as ArgoCD passes those the destination cluster serves, unless a
+	// source sets its own.
+	APIVersions []string
 	// Kustomize carries the `kustomize build` flags for Kustomize sources.
 	Kustomize kustomize.BuildOptions
 	// SkipUnrenderable logs and skips a source instead of failing the render
@@ -156,6 +162,9 @@ func renderSource(source *application.Source, app application.Application, refs 
 		build := opts.Kustomize
 		if build.KubeVersion == "" {
 			build.KubeVersion = opts.KubeVersion
+		}
+		if len(build.APIVersions) == 0 {
+			build.APIVersions = opts.APIVersions
 		}
 		stream, err := kustomize.Render(filepath.Join(opts.Root, source.Path), source.Kustomize, build)
 		if errors.Is(err, kustomize.ErrConflict) {

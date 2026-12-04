@@ -48,9 +48,19 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	if err != nil {
 		return "", err
 	}
-	render := helm.RenderOptions{Release: release, Namespace: namespace, KubeVersion: opts.KubeVersion, ValueFiles: files}
+	render := helm.RenderOptions{
+		Release: release, Namespace: namespace, ValueFiles: files,
+		KubeVersion: opts.KubeVersion, APIVersions: opts.APIVersions,
+	}
 	if settings := source.Helm; settings != nil {
 		render.SkipCRDs, render.SkipTests = settings.SkipCRDs, settings.SkipTests
+		// A source's own versions replace the cluster's, as in ArgoCD.
+		if settings.KubeVersion != "" {
+			render.KubeVersion = settings.KubeVersion
+		}
+		if len(settings.APIVersions) > 0 {
+			render.APIVersions = settings.APIVersions
+		}
 		if render.Values, err = settings.ValuesYAML(); err != nil {
 			return "", err
 		}

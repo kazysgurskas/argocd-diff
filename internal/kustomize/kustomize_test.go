@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -272,34 +273,57 @@ func TestRenderConflictIsErrConflict(t *testing.T) {
 	}
 }
 
-// TestRenderInflatesChartsForKubeVersion pins that with --enable-helm a
-// helmCharts entry inflates for the build's Kubernetes version when the
-// kustomize block sets none, and for the block's when it does.
-func TestRenderInflatesChartsForKubeVersion(t *testing.T) {
+// TestRenderInflatesChartsForVersions pins that with --enable-helm a
+// helmCharts entry inflates for the build's Kubernetes and API versions
+// when the kustomize block sets none, and for the block's when it does.
+func TestRenderInflatesChartsForVersions(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is not installed")
 	}
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"app/kustomization.yaml":                  "helmCharts:\n  - name: web\n    releaseName: web\n",
-		"app/charts/web/Chart.yaml":               "apiVersion: v2\nname: web\nversion: 0.1.0\n",
-		"app/charts/web/values.yaml":              "{}\n",
-		"app/charts/web/templates/configmap.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  kube: {{ .Capabilities.KubeVersion.Version }}\n",
+		"app/kustomization.yaml":     "helmCharts:\n  - name: web\n    releaseName: web\n",
+		"app/charts/web/Chart.yaml":  "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+		"app/charts/web/values.yaml": "{}\n",
+		"app/charts/web/templates/configmap.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web
+data:
+  kube: {{ .Capabilities.KubeVersion.Version }}
+  monitoring: {{ .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" | quote }}
+  example: {{ .Capabilities.APIVersions.Has "example.com/v1" | quote }}
+`,
 	})
 	app := filepath.Join(root, "app")
-	out, err := Render(app, nil, BuildOptions{EnableHelm: true, KubeVersion: "1.30.0"})
-	if err != nil {
-		t.Fatal(err)
+	build := BuildOptions{EnableHelm: true, KubeVersion: "1.30.0", APIVersions: []string{"monitoring.coreos.com/v1"}}
+	tests := []struct {
+		name     string
+		settings *application.KustomizeSource
+		want     []string
+	}{
+		{
+			name: "the build's",
+			want: []string{"kube: v1.30.0", `monitoring: "true"`, `example: "false"`},
+		},
+		{
+			name:     "the kustomize block's",
+			settings: &application.KustomizeSource{KubeVersion: "1.28.0", APIVersions: []string{"example.com/v1"}},
+			want:     []string{"kube: v1.28.0", `monitoring: "false"`, `example: "true"`},
+		},
 	}
-	if !strings.Contains(out, "kube: v1.30.0") {
-		t.Errorf("the build's Kubernetes version was not used:\n%s", out)
-	}
-	out, err = Render(app, &application.KustomizeSource{KubeVersion: "1.28.0"}, BuildOptions{EnableHelm: true, KubeVersion: "1.30.0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "kube: v1.28.0") {
-		t.Errorf("the kustomize block's Kubernetes version did not win:\n%s", out)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := Render(app, tt.settings, build)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
 
@@ -354,7 +378,7 @@ func TestParseBuildOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != want {
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("ParseBuildOptions(%q) = %+v, want %+v", arg, got, want)
 			}
 		})
