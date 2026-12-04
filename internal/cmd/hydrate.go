@@ -127,7 +127,10 @@ run it from the checkout. So are $<ref>/ paths in valueFiles, unless the
 ref source's repository is given with --ref-repo. Each application is
 written to <rendered-dir>/<application>/<namespace>/<Kind>/<name>.yaml, or
 to <rendered-dir>/<application>/<Kind>/<name>.yaml for a cluster-scoped
-object.`,
+object. Objects that would share a file are set apart by their API group
+after the kind, or by a number after the name. An object an application
+renders more than once is written once, from its last copy, as ArgoCD keeps
+it.`,
 		Example: `  argocd-diff hydrate
   argocd-diff hydrate --applications manifests/applications.yaml --rendered-dir rendered --kube-version 1.35.6`,
 		RunE: func(*cobra.Command, []string) error {
@@ -159,36 +162,47 @@ func runHydrate(o *hydrateOptions) error {
 	return err
 }
 
+// renderWarnings are what hydrateTree found wrong besides failures: the
+// sources it left out and the objects rendered more than once.
+type renderWarnings struct {
+	skipped  []hydrate.SkippedSource
+	repeated []hydrate.RepeatedResource
+}
+
 // hydrateTree renders every Application in the file at applications and
 // writes each manifest to out/<application>/<manifest path>. It returns the
-// Applications it read and the sources it left out, which it logs as
-// warnings.
-func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, []hydrate.SkippedSource, error) {
+// Applications it read and its warnings, which it also logs.
+func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, renderWarnings, error) {
+	var warnings renderWarnings
 	apps, err := application.Load(applications)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load applications: %w", err)
+		return nil, warnings, fmt.Errorf("load applications: %w", err)
 	}
 	slog.Info("loaded applications", "path", applications, "count", len(apps))
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, nil, err
+		return nil, warnings, err
 	}
-	var skipped []hydrate.SkippedSource
 
 	for _, app := range apps {
 		name := app.Metadata.Name
 		slog.Info("hydrating application", "application", name)
 		dir := filepath.Join(out, name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, nil, err
+			return nil, warnings, err
 		}
-		manifests, left, err := hydrate.Render(app, opts)
+		rendered, err := hydrate.Render(app, opts)
 		if err != nil {
-			return nil, nil, fmt.Errorf("hydrate %s: %w", name, err)
+			return nil, warnings, fmt.Errorf("hydrate %s: %w", name, err)
 		}
-		for _, s := range left {
+		for _, s := range rendered.Skipped {
 			slog.Warn("source not rendered", "application", s.Application, "source", s.Source, "reason", s.Reason)
 		}
-		skipped = append(skipped, left...)
+		for _, r := range rendered.Repeated {
+			slog.Warn("resource rendered more than once, keeping the last copy", "application", r.Application, "path", r.Path, "count", r.Count)
+		}
+		warnings.skipped = append(warnings.skipped, rendered.Skipped...)
+		warnings.repeated = append(warnings.repeated, rendered.Repeated...)
+		manifests := rendered.Manifests
 		if len(manifests) == 0 {
 			slog.Warn("no manifests rendered", "application", name)
 			continue
@@ -196,13 +210,13 @@ func hydrateTree(applications, out string, opts hydrate.Options) ([]application.
 		for _, m := range manifests {
 			path := filepath.Join(dir, m.Path())
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return nil, nil, err
+				return nil, warnings, err
 			}
 			if err := os.WriteFile(path, []byte(m.Content), 0o644); err != nil {
-				return nil, nil, err
+				return nil, warnings, err
 			}
 		}
 		slog.Info("wrote manifests", "application", name, "count", len(manifests))
 	}
-	return apps, skipped, nil
+	return apps, warnings, nil
 }

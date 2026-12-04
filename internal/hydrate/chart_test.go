@@ -52,7 +52,8 @@ func TestRenderChartFromPath(t *testing.T) {
 		{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ValueFiles: []string{"values-stage.yaml", "$values/apps/web/values.yaml"}}},
 		{RepoURL: gitops, Ref: "values"},
 	}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,8 @@ func TestRenderChartHooksAndSkips(t *testing.T) {
 			var app application.Application
 			app.Metadata.Name = "hooked"
 			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/hooked", Helm: tt.helm}
-			manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			manifests := rendered.Manifests
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +148,8 @@ data:
 		}},
 		{RepoURL: gitops, Ref: "values"},
 	}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +163,7 @@ data:
 	}
 
 	app.Spec.Sources[0].Helm.FileParameters[0].Path = "$missing/config.txt"
-	if _, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) {
+	if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) {
 		t.Errorf("a file parameter under an unknown ref: want an unrenderable error, got %v", err)
 	}
 }
@@ -203,7 +206,8 @@ data:
 			var app application.Application
 			app.Metadata.Name = "web"
 			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: tt.helm}
-			manifests, _, err := Render(app, opts)
+			rendered, err := Render(app, opts)
+			manifests := rendered.Manifests
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,7 +232,8 @@ func TestRenderResolvesAnyRefName(t *testing.T) {
 		{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ValueFiles: []string{"$shared/defaults/web.yaml"}}},
 		{RepoURL: gitops, Ref: "shared"},
 	}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,13 +254,14 @@ func TestRenderRefusesUnknownRef(t *testing.T) {
 		{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ValueFiles: []string{"$missing/web.yaml"}}},
 		{RepoURL: gitops, Ref: "values"},
 	}
-	_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
 	for _, want := range []string{`no source has ref "missing"`, "refs: $values", "valueFiles entry $missing/web.yaml"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error %v lacks %q", err, want)
 		}
 	}
-	manifests, skipped, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: true})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: true})
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("with SkipUnrenderable: manifests = %+v, err = %v; want none and nil", manifests, err)
 	}
@@ -277,10 +283,11 @@ func TestRenderRefusesDuplicateRef(t *testing.T) {
 		{RepoURL: gitops, Ref: "values"},
 		{RepoURL: "https://github.com/example/other", Ref: "values"},
 	}
-	if _, _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "multiple sources have ref") {
+	if _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "multiple sources have ref") {
 		t.Errorf("want a duplicate ref error, got %v", err)
 	}
-	manifests, skipped, err := Render(app, Options{Root: root, SkipUnrenderable: true})
+	rendered, err := Render(app, Options{Root: root, SkipUnrenderable: true})
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("with SkipUnrenderable: manifests = %+v, err = %v; want none and nil", manifests, err)
 	}
@@ -302,10 +309,11 @@ func TestRenderSkipsUnrenderableSourcesWhenAsked(t *testing.T) {
 		{RepoURL: gitops, Path: "apps/bad", Helm: &application.HelmSource{}, Directory: &application.DirectorySource{}},
 		{RepoURL: gitops, Path: "apps/web", Directory: &application.DirectorySource{}},
 	}
-	if _, _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "multiple source types set: Helm, Directory") {
+	if _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "multiple source types set: Helm, Directory") {
 		t.Errorf("want ArgoCD's refusal, got %v", err)
 	}
-	manifests, skipped, err := Render(app, Options{Root: root, SkipUnrenderable: true})
+	rendered, err := Render(app, Options{Root: root, SkipUnrenderable: true})
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +338,7 @@ func TestRenderMissingValuesFileAlwaysFails(t *testing.T) {
 		{RepoURL: gitops, Ref: "values"},
 	}
 	for _, skip := range []bool{false, true} {
-		_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: skip})
+		_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: skip})
 		if err == nil || !strings.Contains(err.Error(), "valueFiles entry $values/apps/web/missing.yaml") {
 			t.Errorf("SkipUnrenderable=%v: want an error naming the entry, got %v", skip, err)
 		}
@@ -352,7 +360,8 @@ func TestRenderChartFromPathBuildsDependencies(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "web"
 	app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web"}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +385,7 @@ func TestRenderHelmSourceIsAChart(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "web"
 	app.Spec.Source = &application.Source{RepoURL: gitops, Path: "apps/web", Helm: &application.HelmSource{}}
-	if _, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); err == nil || !strings.Contains(err.Error(), "Chart.yaml") {
+	if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); err == nil || !strings.Contains(err.Error(), "Chart.yaml") {
 		t.Errorf("want a missing Chart.yaml error, got %v", err)
 	}
 }
@@ -390,7 +399,7 @@ func TestRenderRejectsSourceWithoutPath(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "web"
 	app.Spec.Source = &application.Source{RepoURL: gitops}
-	if _, _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "none of path, chart and ref") {
+	if _, err := Render(app, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "none of path, chart and ref") {
 		t.Errorf("want a refusal, got %v", err)
 	}
 }
@@ -411,19 +420,21 @@ func TestRenderRefusesRefFromAnotherRepository(t *testing.T) {
 		{RepoURL: gitops, Ref: "values"},
 		{RepoURL: shared, Ref: "shared"},
 	}
-	_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
 	if err == nil || !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "not the checkout") {
 		t.Errorf("want a refusal of the foreign ref, got %v", err)
 	}
 
 	// Told that the checkout is the shared repository, the shared ref
 	// resolves and the chart, now foreign, is skipped.
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: shared})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: shared})
+	manifests := rendered.Manifests
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("with the shared repository as checkout: manifests = %+v, err = %v; want the chart skipped as foreign", manifests, err)
 	}
 	app.Spec.Sources[0].RepoURL = shared
-	manifests, _, err = Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: shared})
+	rendered, err = Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: shared})
+	manifests = rendered.Manifests
 	if err != nil || len(manifests) != 1 || !strings.Contains(manifests[0].Content, "greeting: shared") {
 		t.Errorf("with the chart in the shared repository: manifests = %+v, err = %v; want the shared greeting", manifests, err)
 	}
@@ -447,7 +458,8 @@ func TestRenderReadsRefFromRefRepos(t *testing.T) {
 		{RepoURL: releases, Ref: "versions"},
 	}
 	opts := Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RefRepos: map[string]string{releases: releasesDir}}
-	manifests, _, err := Render(app, opts)
+	rendered, err := Render(app, opts)
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +475,7 @@ func TestRenderReadsRefFromRefRepos(t *testing.T) {
 	app.Spec.Sources[0].Helm.ValueFiles = []string{"$versions/apps/web/missing.yaml"}
 	for _, skip := range []bool{false, true} {
 		opts.SkipUnrenderable = skip
-		_, _, err := Render(app, opts)
+		_, err := Render(app, opts)
 		if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "valueFiles entry $versions/apps/web/missing.yaml") {
 			t.Errorf("SkipUnrenderable=%v: want an error naming the entry, got %v", skip, err)
 		}
@@ -507,7 +519,8 @@ func TestRenderDoesNotTakeRefRepoForCheckout(t *testing.T) {
 			chart := &application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ValueFiles: []string{"$" + tt.ref + "/apps/web/version.yaml"}}}
 			app.Spec.Sources = append([]*application.Source{chart}, tt.refs...)
 			opts := Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RefRepos: map[string]string{releases: releasesDir}}
-			manifests, _, err := Render(app, opts)
+			rendered, err := Render(app, opts)
+			manifests := rendered.Manifests
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -538,7 +551,8 @@ func TestRenderMatchesSSHAndHTTPSForms(t *testing.T) {
 		"without --repo-url":       {Root: root, KubeVersion: helm.DefaultKubeVersion},
 		"with an HTTPS --repo-url": {Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: gitops},
 	} {
-		manifests, _, err := Render(app, opts)
+		rendered, err := Render(app, opts)
+		manifests := rendered.Manifests
 		if err != nil || len(manifests) != 1 || !strings.Contains(manifests[0].Content, "greeting: shared") {
 			t.Errorf("%s: manifests = %+v, err = %v; want the shared greeting", name, manifests, err)
 		}
@@ -559,11 +573,12 @@ func TestRenderNeedsRepoURLWhenRefsDisagree(t *testing.T) {
 		{RepoURL: gitops, Ref: "shared"},
 		{RepoURL: "https://github.com/example/other", Ref: "other"},
 	}
-	_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
 	if err == nil || !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "--repo-url") {
 		t.Errorf("want a refusal pointing at --repo-url, got %v", err)
 	}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: gitops})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: gitops})
+	manifests := rendered.Manifests
 	if err != nil || len(manifests) != 1 || !strings.Contains(manifests[0].Content, "greeting: shared") {
 		t.Errorf("with --repo-url: manifests = %+v, err = %v", manifests, err)
 	}
@@ -585,15 +600,17 @@ func TestRenderNeedsRepoURLForPathWhenRefsDisagree(t *testing.T) {
 		{RepoURL: gitops, Ref: "shared"},
 		{RepoURL: other, Ref: "other"},
 	}
-	_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
 	if err == nil || !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "--repo-url") {
 		t.Errorf("want a refusal pointing at --repo-url, got %v", err)
 	}
-	manifests, skipped, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: true})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, SkipUnrenderable: true})
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil || len(manifests) != 0 || len(skipped) != 1 || skipped[0].Source != other+" path charts/web" {
 		t.Errorf("with --skip-unrenderable: manifests = %+v, skipped = %+v, err = %v", manifests, skipped, err)
 	}
-	manifests, _, err = Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: other})
+	rendered, err = Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: other})
+	manifests = rendered.Manifests
 	if err != nil || len(manifests) != 1 {
 		t.Errorf("with --repo-url: manifests = %+v, err = %v", manifests, err)
 	}
@@ -608,7 +625,7 @@ func TestRenderRefusesRefWithoutFile(t *testing.T) {
 		{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ValueFiles: []string{"$values"}}},
 		{RepoURL: gitops, Ref: "values"},
 	}
-	_, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	_, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
 	if err == nil || !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "no file follows the ref") {
 		t.Errorf("want a refusal of a bare $values, got %v", err)
 	}
@@ -630,7 +647,8 @@ func TestRenderIgnoresMissingValueFilesWhenAsked(t *testing.T) {
 		}},
 		{RepoURL: gitops, Ref: "values"},
 	}
-	manifests, _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}

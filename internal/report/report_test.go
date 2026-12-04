@@ -23,7 +23,8 @@ func TestRenderEmbedsDataAndEscapes(t *testing.T) {
 			Additions: 1, Deletions: 1,
 		}},
 		Additions: 1, Deletions: 1, Modified: 1,
-		Skipped: []diff.SkippedSource{{App: "app.stage.c1", Source: "https://github.com/example/gitops path apps/p", Reason: "</script><b>", Head: true}},
+		Skipped:  []diff.SkippedSource{{App: "app.stage.c1", Source: "https://github.com/example/gitops path apps/p", Reason: "</script><b>", Head: true}},
+		Repeated: []diff.RepeatedResource{{App: "app.stage.c1", Path: "ns/ConfigMap/x.yaml", Count: 2, Base: true, Head: true}},
 	}
 	meta := Meta{Title: "repo #1 <x>", Repo: "owner/repo", PRNumber: 1, GeneratedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
@@ -58,8 +59,8 @@ func TestRenderEmbedsDataAndEscapes(t *testing.T) {
 	if got.Meta.Repo != "owner/repo" || len(got.Result.Files) != 1 || got.Result.Files[0].Hunks[0].Lines[0].Text != "script: </script><b>&" {
 		t.Errorf("round trip lost data: %+v", got)
 	}
-	if !reflect.DeepEqual(got.Result.Skipped, result.Skipped) {
-		t.Errorf("skipped sources = %+v, want %+v", got.Result.Skipped, result.Skipped)
+	if !reflect.DeepEqual(got.Result.Skipped, result.Skipped) || !reflect.DeepEqual(got.Result.Repeated, result.Repeated) {
+		t.Errorf("warnings = %+v and %+v, want %+v and %+v", got.Result.Skipped, got.Result.Repeated, result.Skipped, result.Repeated)
 	}
 }
 

@@ -247,7 +247,9 @@ grouped by application. You get:
   after a chart bump on many clusters, each one says so and the report can
   close all but the first
 - a link to each file: the address bar follows the file you jump to
-- a warning that lists the sources that weren't rendered, and why
+- a warning that lists the sources that weren't rendered, and why, and the
+  resources rendered more than once, of which ArgoCD keeps only the last
+  copy
 - dark mode and keyboard navigation
 
 The page loads nothing from the network, fonts included.
@@ -296,8 +298,9 @@ and fast. Secrets are already redacted before the diff is made.
 - a totals line, e.g. "11 manifests changed: 4 added, 6 modified, 1 deleted"
 - a table with one row per application, project and cluster (collapsed if it
   has more than eight rows)
-- a warning that lists the sources that weren't rendered, and why, with the
-  first twenty in the summary and the rest in the report
+- a warning that lists the sources that weren't rendered, and why, and the
+  resources rendered more than once, with the first twenty of each in the
+  summary and the rest in the report
 
 If the PR doesn't change any rendered output, the summary says so in one
 line, followed by that warning when there is one.
@@ -339,7 +342,10 @@ run it from the checkout. So are $<ref>/ paths in valueFiles, unless the
 ref source's repository is given with --ref-repo. Each application is
 written to <rendered-dir>/<application>/<namespace>/<Kind>/<name>.yaml, or
 to <rendered-dir>/<application>/<Kind>/<name>.yaml for a cluster-scoped
-object.
+object. Objects that would share a file are set apart by their API group
+after the kind, or by a number after the name. An object an application
+renders more than once is written once, from its last copy, as ArgoCD keeps
+it.
 
 Usage:
   argocd-diff hydrate [flags]

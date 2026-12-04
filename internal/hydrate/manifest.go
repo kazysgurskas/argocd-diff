@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -11,20 +12,133 @@ import (
 
 // Manifest is one Kubernetes object rendered from an application.
 type Manifest struct {
-	Kind      string
-	Name      string
-	Namespace string
+	APIVersion string
+	Kind       string
+	Name       string
+	Namespace  string
 	// Content is the object's YAML document, starting with "---" and ending
 	// with a newline.
 	Content string
+
+	// generated means the object has only a generateName, so the cluster
+	// names every copy of it, and Name is made up from that.
+	generated bool
+	// withGroup and occurrence keep the paths of different objects apart,
+	// as placeManifests sets them.
+	withGroup  bool
+	occurrence int
+}
+
+// Group is the API group of the manifest's apiVersion, empty for the core
+// group.
+func (m Manifest) Group() string {
+	group, _, ok := strings.Cut(m.APIVersion, "/")
+	if !ok {
+		return ""
+	}
+	return group
 }
 
 // Path is where the manifest is written below its application's directory:
 // <namespace>/<Kind>/<name>.yaml, or <Kind>/<name>.yaml for a cluster-scoped
 // object. Characters that cannot appear in a file name are replaced with
-// "-".
+// "-". When objects of one application would share a path, Render sets
+// them apart: by the API group after the kind, as in
+// Certificate.cert-manager.io, when their groups differ, and otherwise by a
+// number after the name, from -2 on.
 func (m Manifest) Path() string {
-	return filepath.Join(fileName(m.Namespace), m.Kind, fileName(m.Name)+".yaml")
+	kind := m.Kind
+	if m.withGroup {
+		kind += "." + m.Group()
+	}
+	name := fileName(m.Name)
+	if m.occurrence > 1 {
+		name += "-" + strconv.Itoa(m.occurrence)
+	}
+	return filepath.Join(fileName(m.Namespace), kind, name+".yaml")
+}
+
+// resourceKey identifies an object as ArgoCD does when it looks for one
+// that an application renders more than once.
+type resourceKey struct {
+	group, kind, namespace, name string
+}
+
+func (m Manifest) resourceKey() resourceKey {
+	return resourceKey{group: m.Group(), kind: m.Kind, namespace: m.Namespace, name: m.Name}
+}
+
+// placeManifests keeps one copy of each object that manifests hold more
+// than once, the last one, as ArgoCD does, and returns the manifests kept,
+// in order, each with a path of its own. It reports every object it found
+// more than once as a RepeatedResource of application. An object with only
+// a generateName is never repeated, since each copy gets its own name.
+func placeManifests(application string, manifests []Manifest) ([]Manifest, []RepeatedResource) {
+	counts := map[resourceKey]int{}
+	last := map[resourceKey]int{}
+	for i, m := range manifests {
+		if !m.generated {
+			counts[m.resourceKey()]++
+			last[m.resourceKey()] = i
+		}
+	}
+	kept := make([]Manifest, 0, len(last))
+	for i, m := range manifests {
+		if m.generated || last[m.resourceKey()] == i {
+			kept = append(kept, m)
+		}
+	}
+	separatePaths(kept)
+	var repeated []RepeatedResource
+	for _, m := range kept {
+		if n := counts[m.resourceKey()]; !m.generated && n > 1 {
+			repeated = append(repeated, RepeatedResource{Application: application, Path: filepath.ToSlash(m.Path()), Count: n})
+		}
+	}
+	return kept, repeated
+}
+
+// separatePaths gives each of manifests, all different objects, a path of
+// its own. Where several share a path and their API groups differ, the
+// ones outside the core group get the group in their path. Where several
+// still share one, the first keeps it and each other one gets the lowest
+// number from 2 that makes its path free.
+func separatePaths(manifests []Manifest) {
+	byPath := map[string][]int{}
+	for i, m := range manifests {
+		byPath[m.Path()] = append(byPath[m.Path()], i)
+	}
+	for _, shared := range byPath {
+		groups := map[string]bool{}
+		for _, i := range shared {
+			groups[manifests[i].Group()] = true
+		}
+		if len(groups) < 2 {
+			continue
+		}
+		for _, i := range shared {
+			manifests[i].withGroup = manifests[i].Group() != ""
+		}
+	}
+	taken := map[string]bool{}
+	for _, m := range manifests {
+		taken[m.Path()] = true
+	}
+	first := map[string]bool{}
+	for i := range manifests {
+		path := manifests[i].Path()
+		if !first[path] {
+			first[path] = true
+			continue
+		}
+		for n := 2; ; n++ {
+			manifests[i].occurrence = n
+			if candidate := manifests[i].Path(); !taken[candidate] {
+				taken[candidate] = true
+				break
+			}
+		}
+	}
 }
 
 var unsafeFileNameChars = strings.NewReplacer(":", "-", "/", "-", "\\", "-", ".", "-", " ", "-")
@@ -50,8 +164,9 @@ func parseManifests(stream string) ([]Manifest, error) {
 			continue
 		}
 		var obj struct {
-			Kind     string `yaml:"kind"`
-			Metadata struct {
+			APIVersion string `yaml:"apiVersion"`
+			Kind       string `yaml:"kind"`
+			Metadata   struct {
 				Name         string `yaml:"name"`
 				GenerateName string `yaml:"generateName"`
 				Namespace    string `yaml:"namespace"`
@@ -60,9 +175,9 @@ func parseManifests(stream string) ([]Manifest, error) {
 		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
 			return nil, fmt.Errorf("parse manifest: %w", err)
 		}
-		name := obj.Metadata.Name
+		name, generated := obj.Metadata.Name, false
 		if name == "" && obj.Metadata.GenerateName != "" {
-			name = obj.Metadata.GenerateName + "generated"
+			name, generated = obj.Metadata.GenerateName+"generated", true
 		}
 		if obj.Kind == "" || name == "" {
 			continue
@@ -74,10 +189,12 @@ func parseManifests(stream string) ([]Manifest, error) {
 			}
 		}
 		manifests = append(manifests, Manifest{
-			Kind:      obj.Kind,
-			Name:      name,
-			Namespace: obj.Metadata.Namespace,
-			Content:   "---\n" + doc + "\n",
+			APIVersion: obj.APIVersion,
+			Kind:       obj.Kind,
+			Name:       name,
+			Namespace:  obj.Metadata.Namespace,
+			Content:    "---\n" + doc + "\n",
+			generated:  generated,
 		})
 	}
 	return manifests, nil

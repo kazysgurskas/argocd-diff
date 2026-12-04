@@ -1,6 +1,8 @@
 package hydrate
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -124,6 +126,78 @@ func TestManifestPath(t *testing.T) {
 		t.Run(tt.want, func(t *testing.T) {
 			if got := tt.manifest.Path(); got != tt.want {
 				t.Errorf("Path() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlaceManifests pins how the objects of one Application get paths of
+// their own: a repeated object is kept once, its last copy, as ArgoCD does,
+// and different objects that would share a path are set apart by API group
+// when their groups differ, and otherwise by a number.
+func TestPlaceManifests(t *testing.T) {
+	doc := func(apiVersion, kind, name, data string) string {
+		meta := "  name: " + name
+		if strings.HasSuffix(name, "-") {
+			meta = "  generateName: " + name
+		}
+		return "---\napiVersion: " + apiVersion + "\nkind: " + kind + "\nmetadata:\n" + meta + "\n  namespace: shop\ndata: " + data + "\n"
+	}
+	type placed struct{ path, data string }
+	tests := []struct {
+		name     string
+		stream   string
+		want     []placed
+		repeated []RepeatedResource
+	}{
+		{
+			name:   "different objects keep their paths",
+			stream: doc("v1", "ConfigMap", "a", "1") + doc("apps/v1", "Deployment", "a", "2"),
+			want:   []placed{{"shop/ConfigMap/a.yaml", "1"}, {"shop/Deployment/a.yaml", "2"}},
+		},
+		{
+			name:     "a repeated object keeps its last copy",
+			stream:   doc("apps/v1", "Deployment", "web", "first") + doc("v1", "ConfigMap", "web", "c") + doc("apps/v1", "Deployment", "web", "last"),
+			want:     []placed{{"shop/ConfigMap/web.yaml", "c"}, {"shop/Deployment/web.yaml", "last"}},
+			repeated: []RepeatedResource{{Application: "app", Path: "shop/Deployment/web.yaml", Count: 2}},
+		},
+		{
+			name:   "one kind in two groups",
+			stream: doc("cert-manager.io/v1", "Certificate", "web", "1") + doc("example.com/v1", "Certificate", "web", "2"),
+			want:   []placed{{"shop/Certificate.cert-manager.io/web.yaml", "1"}, {"shop/Certificate.example.com/web.yaml", "2"}},
+		},
+		{
+			name:   "the core group keeps the plain kind",
+			stream: doc("events.k8s.io/v1", "Event", "e", "1") + doc("v1", "Event", "e", "2"),
+			want:   []placed{{"shop/Event.events.k8s.io/e.yaml", "1"}, {"shop/Event/e.yaml", "2"}},
+		},
+		{
+			name:   "names that make one file name are numbered around taken ones",
+			stream: doc("v1", "ConfigMap", "a.b", "1") + doc("v1", "ConfigMap", "a-b", "2") + doc("v1", "ConfigMap", "a-b-2", "3"),
+			want:   []placed{{"shop/ConfigMap/a-b.yaml", "1"}, {"shop/ConfigMap/a-b-3.yaml", "2"}, {"shop/ConfigMap/a-b-2.yaml", "3"}},
+		},
+		{
+			name:   "objects with only a generateName are never repeated",
+			stream: doc("batch/v1", "Job", "migrate-", "1") + doc("batch/v1", "Job", "migrate-", "2"),
+			want:   []placed{{"shop/Job/migrate-generated.yaml", "1"}, {"shop/Job/migrate-generated-2.yaml", "2"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manifests, err := parseManifests(tt.stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept, repeated := placeManifests("app", manifests)
+			var got []placed
+			for _, m := range kept {
+				got = append(got, placed{filepath.ToSlash(m.Path()), strings.TrimSpace(m.Content[strings.Index(m.Content, "data: ")+len("data: "):])})
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("placed %+v, want %+v", got, tt.want)
+			}
+			if !slices.Equal(repeated, tt.repeated) {
+				t.Errorf("repeated %+v, want %+v", repeated, tt.repeated)
 			}
 		})
 	}

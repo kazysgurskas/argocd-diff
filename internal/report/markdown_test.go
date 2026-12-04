@@ -127,12 +127,12 @@ func TestMarkdownWarnsAboutSkippedSources(t *testing.T) {
 	}
 
 	var many []diff.SkippedSource
-	for i := range maxSkippedListed + 3 {
+	for i := range maxWarningsListed + 3 {
 		many = append(many, diff.SkippedSource{App: fmt.Sprintf("app-%02d", i), Reason: "Plugin sources are not rendered", Base: true, Head: true})
 	}
 	out := render(t, &diff.Result{Skipped: many}, MarkdownOptions{})
-	if got := strings.Count(out, "\n> - `app-"); got != maxSkippedListed {
-		t.Errorf("listed %d sources, want %d:\n%s", got, maxSkippedListed, out)
+	if got := strings.Count(out, "\n> - `app-"); got != maxWarningsListed {
+		t.Errorf("listed %d sources, want %d:\n%s", got, maxWarningsListed, out)
 	}
 	if !strings.Contains(out, "> - and 3 more, listed in the report\n") {
 		t.Errorf("no pointer to the rest:\n%s", out)
@@ -144,5 +144,24 @@ func TestMarkdownWarnsAboutSkippedSources(t *testing.T) {
 	}
 	if out := render(t, &diff.Result{}, MarkdownOptions{}); strings.Contains(out, "[!WARNING]") {
 		t.Errorf("a warning without skipped sources:\n%s", out)
+	}
+}
+
+// TestMarkdownWarnsAboutRepeatedResources pins that objects rendered more
+// than once are listed in the warning, on their own or after the sources
+// that were not rendered.
+func TestMarkdownWarnsAboutRepeatedResources(t *testing.T) {
+	repeated := []diff.RepeatedResource{{App: "web", Path: "shop/ConfigMap/config.yaml", Count: 2, Head: true}}
+	const list = "> **1 resource rendered more than once**; like ArgoCD, only the last copy of each is kept:\n" +
+		"> - `web` `shop/ConfigMap/config.yaml`: 2 times (head only)\n"
+
+	out := render(t, &diff.Result{Repeated: repeated}, MarkdownOptions{})
+	if !strings.HasSuffix(out, "\n> [!WARNING]\n"+list) {
+		t.Errorf("want the repeated resources alone in the warning:\n%s", out)
+	}
+	skipped := []diff.SkippedSource{{App: "web", Reason: "multiple sources have ref", Base: true, Head: true}}
+	out = render(t, &diff.Result{Repeated: repeated, Skipped: skipped}, MarkdownOptions{})
+	if !strings.HasSuffix(out, "> - `web`: multiple sources have ref\n>\n"+list) {
+		t.Errorf("want the repeated resources after the skipped sources:\n%s", out)
 	}
 }
