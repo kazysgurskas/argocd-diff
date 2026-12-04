@@ -28,7 +28,10 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	var chartDir, path string
 	var err error
 	if source.IsChart() {
-		path, err = helm.Pull(opts.ChartsDir, source.RepoURL, source.Chart, source.TargetRevision)
+		if opts.Charts == nil {
+			return "", fmt.Errorf("chart %s from %s: nothing to pull it with, Options.Charts is nil", source.Chart, source.RepoURL)
+		}
+		path, err = opts.Charts.Pull(source.RepoURL, source.Chart, source.TargetRevision)
 		chartDir = path
 	} else {
 		chartDir = filepath.Join(opts.Root, source.Path)

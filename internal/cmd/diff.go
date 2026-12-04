@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/kazysgurskas/argocd-diff/internal/diff"
 	"github.com/kazysgurskas/argocd-diff/internal/hydrate"
@@ -119,13 +120,27 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 		// only when it changed, and a new one for every run, so that values
 		// can't be compared across runs.
 		opts.RedactionKey = []byte(rand.Text())
+		// The two sides render at the same time and share opts.Charts, so a
+		// chart both name is pulled once.
 		var baseApps, headApps diff.Applications
 		var baseWarnings, headWarnings renderWarnings
-		if baseDir, baseApps, baseWarnings, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
-			return fmt.Errorf("base: %w", err)
-		}
-		if headDir, headApps, headWarnings, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
-			return fmt.Errorf("head: %w", err)
+		var sides errgroup.Group
+		sides.Go(func() error {
+			var err error
+			if baseDir, baseApps, baseWarnings, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
+				return fmt.Errorf("base: %w", err)
+			}
+			return nil
+		})
+		sides.Go(func() error {
+			var err error
+			if headDir, headApps, headWarnings, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
+				return fmt.Errorf("head: %w", err)
+			}
+			return nil
+		})
+		if err := sides.Wait(); err != nil {
+			return err
 		}
 		apps = baseApps.Merge(headApps)
 		skipped = skippedSources(baseWarnings.skipped, headWarnings.skipped)

@@ -180,8 +180,11 @@ A few things worth knowing:
 - **Chart cache:** charts are kept in `--charts-dir`, by repository, chart
   and version, and a chart at an exact version is downloaded only once.
   A `targetRevision` that is a range, such as `1.2.*`, or empty, which
-  means the latest, is resolved again on every run, as ArgoCD resolves it.
-  Cache this directory in CI.
+  means the latest, is resolved again on every run, as ArgoCD resolves it,
+  but only once in a run: every Application that names it, in base and in
+  head, gets the same chart. Cache this directory in CI.
+- **Speed:** Applications render in parallel, as many at a time as there
+  are CPUs, and base and head render at the same time.
 ```console
 $ argocd-diff --help
 Render the ArgoCD Applications of two checkouts of a GitOps repository and

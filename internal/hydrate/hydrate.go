@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/kazysgurskas/argocd-diff/internal/application"
+	"github.com/kazysgurskas/argocd-diff/internal/helm"
 	"github.com/kazysgurskas/argocd-diff/internal/kustomize"
 )
 
@@ -33,8 +34,9 @@ type Options struct {
 	// among the keys, and no two keys may name the same repository, as
 	// application.SameRepoURL compares them.
 	RefRepos map[string]string
-	// ChartsDir is where pulled charts are kept between runs.
-	ChartsDir string
+	// Charts pulls the charts that sources name from Helm repositories.
+	// Renders that share it share its pulls.
+	Charts *helm.Charts
 	// KubeVersion is the Kubernetes version charts are rendered for, as
 	// ArgoCD renders for the destination cluster's, unless a source sets
 	// its own.
