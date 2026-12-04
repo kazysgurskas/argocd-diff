@@ -1,0 +1,16 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myapp-config
+  namespace: myapp
+data:
+  greeting: "Hello, world — v2"
+  app.conf: |
+    log_level=debug
+    cache_size=256
+    workers=8
+    feature_new_ui=true
+    otel_enabled=true
+  motd.txt: |
+    Welcome to myapp (staging) - now on the Gateway API.

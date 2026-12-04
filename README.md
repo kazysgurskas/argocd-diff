@@ -376,6 +376,10 @@ For a complete example, see the workflow in
 writes `test/smoke/out/example/diff.html`. `./test/smoke/run.sh fleet` runs
 a second example, a rollout to four clusters. To try it with your own
 scenarios, see [test/smoke/README.md](test/smoke/README.md).
+
+`go test` renders the example as well and compares the output with golden
+files, so any change to what argocd-diff renders shows up as a diff of
+`internal/cmd/testdata/golden`.
  
 ## Docker
  
