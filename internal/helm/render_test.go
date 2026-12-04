@@ -62,8 +62,7 @@ func TestRenderMergesValueFilesInOrder(t *testing.T) {
 // TestRenderAppliesValuesInHelmOrder pins the order `helm template`
 // applies values in: the value files, then the inline values, then --set,
 // --set-string and --set-file, each one winning over what came before. A
-// --set value is typed, a --set-string value stays a string, and an
-// integer too large for a float64 keeps its form.
+// --set value is typed, and a --set-string value stays a string.
 func TestRenderAppliesValuesInHelmOrder(t *testing.T) {
 	chart := t.TempDir()
 	writeFiles(t, chart, map[string]string{
@@ -82,7 +81,7 @@ data:
 	out, err := Render(chart, RenderOptions{
 		Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion,
 		ValueFiles: []string{file},
-		Values:     "b: inline\nc: inline\nd: inline\ne: inline\nlarge: 3000000000\n",
+		Values:     "b: inline\nc: inline\nd: inline\ne: inline\n",
 		Set:        []string{"c=set", "d=set", "e=set", "count=10", `list=x\,y`},
 		SetString:  []string{"d=10", "e=string"},
 		SetFile:    []string{"e=" + content},
@@ -92,9 +91,45 @@ data:
 	}
 	for _, want := range []string{
 		"a: file", "b: inline", "c: set", `d: "10"`, "e: from-file",
-		"count: 10", "large: 3000000000", "list: x,y",
+		"count: 10", "list: x,y",
 	} {
 		if !strings.Contains(out+"\n", "\n    "+want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// TestRenderReadsValuesAsHelmDoes pins that value files and inline values
+// are read with Helm's own parser, so a chart renders what `helm template`
+// renders for ArgoCD: YAML 1.1 booleans such as off are booleans, numbers
+// are floats and print as Go prints a float64, and the documents of a
+// multi-document file are merged.
+func TestRenderReadsValuesAsHelmDoes(t *testing.T) {
+	chart := t.TempDir()
+	writeFiles(t, chart, map[string]string{
+		"Chart.yaml": "apiVersion: v2\nname: values\nversion: 0.1.0\n",
+		"templates/values.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: values
+data:
+  enabled: {{ .Values.enabled | quote }}
+  large: {{ .Values.large | quote }}
+  first: {{ .Values.first | quote }}
+  second: {{ .Values.second | quote }}
+`,
+	})
+	file := writeValues(t, "enabled: off\nfirst: one\n---\nsecond: two\n")
+	out, err := Render(chart, RenderOptions{
+		Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion,
+		ValueFiles: []string{file},
+		Values:     "large: 3000000000\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`enabled: "false"`, `large: "3e+09"`, `first: "one"`, `second: "two"`} {
+		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}

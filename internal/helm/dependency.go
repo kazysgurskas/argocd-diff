@@ -11,13 +11,12 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/downloader"
-	"helm.sh/helm/v3/pkg/getter"
-	"helm.sh/helm/v3/pkg/registry"
-	"helm.sh/helm/v3/pkg/repo"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/downloader"
+	"helm.sh/helm/v4/pkg/getter"
+	repo "helm.sh/helm/v4/pkg/repo/v1"
 )
 
 // BuildDependencies returns the directory to template the chart at
@@ -53,7 +52,8 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 
 	// With a Chart.lock, the manager downloads only from repositories named
 	// in a repositories.yaml, so the chart's repositories get one of their
-	// own rather than being added to the user's.
+	// own rather than being added to the user's. Downloads go to a scratch
+	// content cache rather than the user's Helm cache.
 	repositoryDir, err := os.MkdirTemp("", "argocd-diff-repositories-")
 	if err != nil {
 		return "", err
@@ -62,6 +62,7 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	settings := cli.New()
 	settings.RepositoryConfig = filepath.Join(repositoryDir, "repositories.yaml")
 	settings.RepositoryCache = repositoryDir
+	settings.ContentCache = filepath.Join(repositoryDir, "content")
 	var repositories []string
 	for _, dependency := range c.Metadata.Dependencies {
 		if url := dependency.Repository; strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
@@ -71,11 +72,7 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	if err := writeRepositories(settings.RepositoryConfig, repositories); err != nil {
 		return "", err
 	}
-	registryClient, err := registry.NewClient(
-		registry.ClientOptEnableCache(true),
-		registry.ClientOptWriter(io.Discard),
-		registry.ClientOptCredentialsFile(settings.RegistryConfig),
-	)
+	registryClient, err := newRegistryClient(settings)
 	if err != nil {
 		return "", err
 	}
@@ -88,6 +85,7 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 		RegistryClient:   registryClient,
 		RepositoryConfig: settings.RepositoryConfig,
 		RepositoryCache:  settings.RepositoryCache,
+		ContentCache:     settings.ContentCache,
 	}
 	if err := manager.Build(); err != nil {
 		return "", fmt.Errorf("build dependencies of chart %s: %w", c.Name(), err)
