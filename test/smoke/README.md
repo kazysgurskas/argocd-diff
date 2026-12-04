@@ -9,7 +9,7 @@ open .../test/smoke/out/example/diff.html
 ```
 
 `example/` is committed: `base/` and `head/` are two checkouts of a GitOps
-repository, each with an `applications.yaml` of four applications, and the
+repository, each with an `applications.yaml` of five applications, and the
 script runs the one-command form that hydrates both and diffs them. The
 scenario is an Ingress to Gateway API migration in `myapp` (an `Ingress`
 deleted, an `HTTPRoute`, `ServiceAccount`, `PodDisruptionBudget` and
@@ -22,7 +22,8 @@ depends on the `common` library chart next to it through `file://`, so each
 run builds that dependency in a temporary copy of the chart; the example
 itself is left as it is. `kustomizeapp` holds a `kustomization.yaml`, so it is
 detected as Kustomize and built with the kustomize library; its image bump is
-one more `Deployment` modified.
+one more `Deployment` modified. `pluginapp` has a plugin source, which is not
+rendered, so the report and the summary warn about it.
 
 ```console
 $ ./test/smoke/run.sh fleet

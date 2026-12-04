@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +92,7 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 	defer cleanupHead()
 
 	var apps diff.Applications
+	var skipped []diff.SkippedSource
 	if o.noHydrate {
 		apps, err = applicationsOf(baseDir, o.baseApplications, headDir, o.headApplications)
 		if err != nil {
@@ -111,15 +114,17 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 			return err
 		}
 		var baseApps, headApps diff.Applications
-		if baseDir, baseApps, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
+		var baseSkipped, headSkipped []hydrate.SkippedSource
+		if baseDir, baseApps, baseSkipped, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
 			return fmt.Errorf("base: %w", err)
 		}
-		if headDir, headApps, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
+		if headDir, headApps, headSkipped, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
 			return fmt.Errorf("head: %w", err)
 		}
 		apps = baseApps.Merge(headApps)
+		skipped = skippedSources(baseSkipped, headSkipped)
 	}
-	result, err := diff.Compare(baseDir, headDir, diff.Options{Context: o.context, FullTextLimit: o.fullTextLimit, Applications: apps})
+	result, err := diff.Compare(baseDir, headDir, diff.Options{Context: o.context, FullTextLimit: o.fullTextLimit, Applications: apps, Skipped: skipped})
 	if err != nil {
 		return err
 	}
@@ -174,21 +179,53 @@ func writeSummary(path string, result *diff.Result) error {
 
 // hydrateSide renders the Applications in the file at applications, relative
 // to the checkout at root, into out, replacing whatever an earlier run left
-// there, and returns out with the index of what it rendered.
-func hydrateSide(root, out, applications string, opts hydrate.Options) (string, diff.Applications, error) {
+// there, and returns out with the index of what it rendered and the
+// sources it left out.
+func hydrateSide(root, out, applications string, opts hydrate.Options) (string, diff.Applications, []hydrate.SkippedSource, error) {
 	file := filepath.Join(root, applications)
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
-		return "", nil, fmt.Errorf("%s has no %s; if it is a rendered tree rather than a checkout, pass --no-hydrate", root, applications)
+		return "", nil, nil, fmt.Errorf("%s has no %s; if it is a rendered tree rather than a checkout, pass --no-hydrate", root, applications)
 	}
 	if err := os.RemoveAll(out); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	opts.Root = root
-	apps, err := hydrateTree(file, out, opts)
+	apps, skipped, err := hydrateTree(file, out, opts)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return out, diff.IndexApplications(apps), nil
+	return out, diff.IndexApplications(apps), skipped, nil
+}
+
+// skippedSources merges the sources left out of base and of head into the
+// list the report shows, sorted by application, source and reason. A source
+// left out of both sides for the same reason is listed once.
+func skippedSources(base, head []hydrate.SkippedSource) []diff.SkippedSource {
+	merged := map[hydrate.SkippedSource]*diff.SkippedSource{}
+	mark := func(sources []hydrate.SkippedSource, isHead bool) {
+		for _, s := range sources {
+			m := merged[s]
+			if m == nil {
+				m = &diff.SkippedSource{App: s.Application, Source: s.Source, Reason: s.Reason}
+				merged[s] = m
+			}
+			if isHead {
+				m.Head = true
+			} else {
+				m.Base = true
+			}
+		}
+	}
+	mark(base, false)
+	mark(head, true)
+	skipped := make([]diff.SkippedSource, 0, len(merged))
+	for _, m := range merged {
+		skipped = append(skipped, *m)
+	}
+	slices.SortFunc(skipped, func(a, b diff.SkippedSource) int {
+		return cmp.Or(strings.Compare(a.App, b.App), strings.Compare(a.Source, b.Source), strings.Compare(a.Reason, b.Reason))
+	})
+	return skipped
 }
 
 // applicationsOf reads the Application resources of both rendered trees: the

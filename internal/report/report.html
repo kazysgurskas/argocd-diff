@@ -142,6 +142,12 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .repeat-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); color: var(--ink-2); font-size: 13px; }
 .repeat-note b { color: var(--ink); }
 .repeat-note .btn { margin-left: auto; }
+.skipped { padding: 12px 14px; border-radius: 8px; background: var(--mod-bg); box-shadow: inset 3px 0 0 var(--mod); color: var(--ink-2); font-size: 13px; text-align: left; }
+.skipped p { margin: 0 0 6px; }
+.skipped b { color: var(--ink); }
+.skipped ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.skipped code { font-family: var(--mono); font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
+.empty .skipped { max-width: 760px; margin: 24px auto 0; }
 
 /* One section per application, one card per manifest. */
 .app-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 26px 2px 10px; }
@@ -221,7 +227,7 @@ mark { background: var(--del-hl); color: inherit; border-radius: 3px; }
 (function () {
 'use strict';
 const DATA = JSON.parse(document.getElementById('diff-data').textContent);
-const meta = DATA.meta, R = DATA.result, files = R.files || [];
+const meta = DATA.meta, R = DATA.result, files = R.files || [], skipped = R.skipped || [];
 const state = { view: 'unified', context: 'compact', wrap: false, folded: false, q: '', status: new Set(), app: '', project: '', cluster: '', kind: '', same: '', active: -1 };
 const LIMIT = 300;
 const LETTER = {added: 'A', modified: 'M', deleted: 'D'};
@@ -366,6 +372,13 @@ function buildSidebar() {
 }
 
 /* overview */
+function buildSkipped() {
+  if (!skipped.length) return null;
+  const side = (s) => s.base && s.head ? null : [' ', h('span', {class: 'muted'}, s.base ? '(base only)' : '(head only)')];
+  return h('section', {class: 'skipped', role: 'note', 'aria-label': 'Sources not rendered'},
+    h('p', {}, h('b', {}, plural(skipped.length, 'source') + ' not rendered'), ', so ' + (skipped.length === 1 ? 'its changes don’t' : 'their changes don’t') + ' show here.'),
+    h('ul', {}, skipped.map((s) => h('li', {}, h('b', {}, s.app), s.source ? [' ', h('code', {}, s.source)] : null, ': ' + s.reason, side(s)))));
+}
 function buildOverview() {
   const clusters = distinct((f) => res(f).cluster), kinds = new Map();
   files.forEach((f) => { const k = res(f).kind; if (k) kinds.set(k, (kinds.get(k) || 0) + 1); });
@@ -390,7 +403,7 @@ function buildOverview() {
     h('button', {class: 'chip', 'data-kind': k, onclick: () => { state.kind = state.kind === k ? '' : k; applyFilters(); }}, k, h('b', {}, n))));
   const note = repeats ? h('div', {class: 'repeat-note'}, h('span', {}, h('b', {}, plural(repeats, 'file')), (repeats === 1 ? ' repeats' : ' repeat') + ' a change that another file already shows.'),
     h('button', {class: 'btn', id: 'fold', onclick: toggleFold}, 'Fold repeats')) : null;
-  return h('section', {class: 'overview', 'aria-label': 'Overview'}, h('h2', {class: 'lede'}, lede), facts.children.length ? facts : null, tally,
+  return h('section', {class: 'overview', 'aria-label': 'Overview'}, h('h2', {class: 'lede'}, lede), facts.children.length ? facts : null, buildSkipped(), tally,
     h('div', {}, h('h3', {class: 'sub'}, 'Applications'), table), h('div', {}, h('h3', {class: 'sub'}, 'Kinds'), kindChips), note);
 }
 
@@ -614,7 +627,7 @@ const footer = h('footer', {class: 'footer'}, meta.tool ? h('span', {}, meta.too
 if (!files.length) {
   shell.style.display = 'block';
   append(shell, h('main', {class: 'main'}, h('div', {class: 'empty'}, h('h2', {}, 'No differences'),
-    h('p', {}, 'The rendered manifests are identical between ' + (meta.baseRef || 'base') + ' and ' + (meta.headRef || 'head') + '.')), footer));
+    h('p', {}, 'The rendered manifests are identical between ' + (meta.baseRef || 'base') + ' and ' + (meta.headRef || 'head') + '.'), buildSkipped()), footer));
 } else {
   append(footer, [h('span', {}, h('kbd', {}, 'j'), ' ', h('kbd', {}, 'k'), ' next and previous file'), h('span', {}, h('kbd', {}, '/'), ' filter'), h('span', {}, 'A darker span marks the part of a line that changed.')]);
   append(shell, [buildSidebar(), h('main', {class: 'main'}, buildOverview(), buildFiles(), footer)]);

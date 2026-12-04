@@ -442,3 +442,24 @@ func TestReleaseNameFallsBackToApplication(t *testing.T) {
 		t.Errorf("ReleaseName() = %q, want storefront", got)
 	}
 }
+
+func TestSourceString(t *testing.T) {
+	tests := []struct {
+		name   string
+		source Source
+		want   string
+	}{
+		{name: "chart", source: Source{RepoURL: "https://charts.example.com", Chart: "web", TargetRevision: "1.2.3"}, want: "https://charts.example.com chart web 1.2.3"},
+		{name: "chart without a version", source: Source{RepoURL: "https://charts.example.com", Chart: "web"}, want: "https://charts.example.com chart web"},
+		{name: "path", source: Source{RepoURL: "https://github.com/example/gitops", Path: "apps/web"}, want: "https://github.com/example/gitops path apps/web"},
+		{name: "ref", source: Source{RepoURL: "https://github.com/example/gitops", Ref: "values"}, want: "https://github.com/example/gitops ref values"},
+		{name: "repository only", source: Source{RepoURL: "https://github.com/example/gitops"}, want: "https://github.com/example/gitops"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.source.String(); got != tt.want {
+				t.Errorf("String() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

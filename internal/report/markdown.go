@@ -21,9 +21,14 @@ type MarkdownOptions struct {
 // it zero.
 const DefaultCollapseAfter = 8
 
+// maxSkippedListed is how many sources that were not rendered the summary
+// lists before it refers to the report for the rest.
+const maxSkippedListed = 20
+
 // WriteMarkdown writes a GitHub-flavoured Markdown summary of result to w,
 // meant for a pull request comment: a totals line and a table with one row
-// per application, project and cluster.
+// per application, project and cluster, then a warning that lists the
+// sources that were not rendered, if any were.
 func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error {
 	if result == nil {
 		result = &diff.Result{}
@@ -36,6 +41,7 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 	var b strings.Builder
 	if len(result.Files) == 0 {
 		b.WriteString("**No rendered changes.** The manifests of the affected applications are identical before and after this pull request.\n")
+		writeSkipped(&b, result.Skipped)
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -66,9 +72,43 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 	if collapse {
 		b.WriteString("\n</details>\n")
 	}
+	writeSkipped(&b, result.Skipped)
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// writeSkipped writes a GitHub warning block that lists the sources that
+// were not rendered, so that a reader doesn't take their absence from the
+// summary for no change. It writes nothing when every source was rendered.
+func writeSkipped(b *strings.Builder, skipped []diff.SkippedSource) {
+	if len(skipped) == 0 {
+		return
+	}
+	theirs := "their changes don't"
+	if len(skipped) == 1 {
+		theirs = "its changes don't"
+	}
+	fmt.Fprintf(b, "\n> [!WARNING]\n> **%s not rendered**, so %s show here:\n", plural(len(skipped), "source"), theirs)
+	for i, s := range skipped {
+		if i == maxSkippedListed {
+			fmt.Fprintf(b, "> - and %d more, listed in the report\n", len(skipped)-i)
+			break
+		}
+		line := "`" + s.App + "`"
+		if s.Source != "" {
+			line += " `" + s.Source + "`"
+		}
+		// A reason can span lines, which would end the quote.
+		line += ": " + strings.Join(strings.Fields(s.Reason), " ")
+		switch {
+		case s.Base && !s.Head:
+			line += " (base only)"
+		case s.Head && !s.Base:
+			line += " (head only)"
+		}
+		fmt.Fprintf(b, "> - %s\n", line)
+	}
 }
 
 type appRow struct {

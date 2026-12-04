@@ -1,7 +1,7 @@
-# Four ArgoCD Applications, as the root chart of a GitOps repo would render
+# Five ArgoCD Applications, as the root chart of a GitOps repo would render
 # them: two directory sources, a Helm chart at a path with a values file lent
-# by a ref source, and a kustomization. Paths are relative to this directory,
-# the checkout.
+# by a ref source, a kustomization, and a plugin source, which is not
+# rendered. Paths are relative to this directory, the checkout.
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -70,3 +70,19 @@ spec:
     repoURL: https://github.com/example/gitops
     targetRevision: HEAD
     path: kustomizeapp
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pluginapp.stage.cluster-1
+spec:
+  project: stage
+  destination:
+    name: cluster-1
+    namespace: pluginapp
+  source:
+    repoURL: https://github.com/example/gitops
+    targetRevision: HEAD
+    path: pluginapp
+    plugin:
+      name: envsubst

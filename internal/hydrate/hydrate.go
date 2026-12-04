@@ -8,7 +8,6 @@ package hydrate
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -71,8 +70,20 @@ type checkoutRepo struct {
 	ambiguous bool
 }
 
+// SkippedSource is a source that Render left out, so nothing it would
+// render shows up.
+type SkippedSource struct {
+	// Application is the name of the Application the source belongs to.
+	Application string
+	// Source names the source, as application.Source.String does. It is
+	// empty when the whole Application was left out.
+	Source string
+	// Reason says why the source was left out.
+	Reason string
+}
+
 // Render renders every source of app and returns the manifests in source
-// order.
+// order, with the sources it left out.
 //
 // A source that only lends its files under a ref renders nothing. A chart
 // named by chart is pulled from its Helm repository. Every other source is
@@ -81,29 +92,28 @@ type checkoutRepo struct {
 // Application's ref sources name. A ref source from a repository in
 // opts.RefRepos is not counted there, since that repository is not the
 // checkout's. A path in another repository is not in the checkout, so that
-// source is skipped with a warning. When the counted ref sources name
-// different repositories and none of them is values, nothing says which
-// one the checkout is, so a path source cannot be rendered until
-// opts.RepoURL says.
+// source is left out. When the counted ref sources name different
+// repositories and none of them is values, nothing says which one the
+// checkout is, so a path source cannot be rendered until opts.RepoURL says.
 //
 // The kind of a path source follows ArgoCD. A helm block or a Chart.yaml
 // makes it a Helm chart. A kustomize block or a kustomization file makes it
 // a kustomization. A directory block, or nothing special, makes it a
 // directory of manifests. A plugin block makes it a plugin source, which
-// nothing renders here, so it is skipped with a warning.
+// nothing renders here, so it is left out.
 //
 // A source ArgoCD would refuse, or whose $<ref>/ value files cannot be
-// placed, fails the render. With opts.SkipUnrenderable it is logged and
-// skipped instead. A failure to render a source always fails.
-func Render(app application.Application, opts Options) ([]Manifest, error) {
+// placed, fails the render. With opts.SkipUnrenderable it is left out
+// instead, and so is an Application whose sources share a ref. A failure
+// to render a source always fails.
+func Render(app application.Application, opts Options) ([]Manifest, []SkippedSource, error) {
 	name := app.Metadata.Name
 	refs, err := app.RefSources()
 	if err != nil {
 		if !opts.SkipUnrenderable {
-			return nil, err
+			return nil, nil, err
 		}
-		slog.Warn("skipping application that cannot be rendered", "application", name, "error", err)
-		return nil, nil
+		return nil, []SkippedSource{{Application: name, Reason: err.Error()}}, nil
 	}
 	checkout := checkoutRepo{url: opts.RepoURL}
 	if checkout.url == "" {
@@ -111,53 +121,58 @@ func Render(app application.Application, opts Options) ([]Manifest, error) {
 		checkout = checkoutRepo{url: url, ambiguous: errors.Is(err, application.ErrAmbiguousCheckout)}
 	}
 	var manifests []Manifest
+	var skipped []SkippedSource
 	for _, source := range app.Sources() {
-		stream, err := renderSource(source, app, refs, checkout, opts)
+		stream, reason, err := renderSource(source, app, refs, checkout, opts)
 		if err != nil {
-			if opts.SkipUnrenderable && errors.Is(err, errUnrenderable) {
-				slog.Warn("skipping source that cannot be rendered", "application", name, "error", err)
-				continue
+			if !opts.SkipUnrenderable || !errors.Is(err, errUnrenderable) {
+				return nil, nil, err
 			}
-			return nil, err
+			reason = err.Error()
+		}
+		if reason != "" {
+			skipped = append(skipped, SkippedSource{Application: name, Source: source.String(), Reason: reason})
+			continue
 		}
 		parsed, err := parseManifests(stream)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		manifests = append(manifests, parsed...)
 	}
-	return manifests, nil
+	return manifests, skipped, nil
 }
 
 // renderSource renders one source of app. It returns an empty stream for a
-// source that renders nothing: a ref-only source, a source from another
-// repository or a plugin source. The last two are logged as warnings. An
-// error that wraps errUnrenderable means ArgoCD would refuse the source as
-// it is defined, that its $<ref>/ value files cannot be placed, or that
-// nothing says whether its path is in the checkout. Any other error is a
-// failure to render.
-func renderSource(source *application.Source, app application.Application, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (string, error) {
+// ref-only source, and a reason instead of a stream for a source it leaves
+// out: one from another repository, or a plugin source. An error that
+// wraps errUnrenderable means ArgoCD would refuse the source as it is
+// defined, that its $<ref>/ value files cannot be placed, or that nothing
+// says whether its path is in the checkout. Any other error is a failure
+// to render.
+func renderSource(source *application.Source, app application.Application, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (stream, skipped string, err error) {
 	name := app.Metadata.Name
 	if err := source.Validate(); err != nil {
-		return "", fmt.Errorf("source %s path %q %w: %w", source.RepoURL, source.Path, errUnrenderable, err)
+		return "", "", fmt.Errorf("source %s path %q %w: %w", source.RepoURL, source.Path, errUnrenderable, err)
 	}
 	if source.IsRefOnly() {
-		return "", nil
+		return "", "", nil
 	}
 	if !source.IsChart() {
 		switch {
 		case checkout.ambiguous:
-			return "", fmt.Errorf("source %s path %q %w: %w; pass --repo-url", source.RepoURL, source.Path, errUnrenderable, application.ErrAmbiguousCheckout)
+			return "", "", fmt.Errorf("source %s path %q %w: %w; pass --repo-url", source.RepoURL, source.Path, errUnrenderable, application.ErrAmbiguousCheckout)
 		case checkout.url != "" && !application.SameRepoURL(source.RepoURL, checkout.url):
-			slog.Warn("skipping source from another repository", "application", name, "repo", source.RepoURL, "path", source.Path)
-			return "", nil
+			return "", fmt.Sprintf("its repository is not the checkout's, %s", checkout.url), nil
 		}
 	}
 	switch kind := sourceKind(source, opts.Root); kind {
 	case KindHelm:
-		return renderChart(source, refs, checkout, source.ReleaseName(name), app.Namespace(), opts)
+		stream, err = renderChart(source, refs, checkout, source.ReleaseName(name), app.Namespace(), opts)
+		return stream, "", err
 	case KindDirectory:
-		return renderDirectory(source, opts)
+		stream, err = renderDirectory(source, opts)
+		return stream, "", err
 	case KindKustomize:
 		build := opts.Kustomize
 		if build.KubeVersion == "" {
@@ -166,13 +181,12 @@ func renderSource(source *application.Source, app application.Application, refs 
 		if len(build.APIVersions) == 0 {
 			build.APIVersions = opts.APIVersions
 		}
-		stream, err := kustomize.Render(filepath.Join(opts.Root, source.Path), source.Kustomize, build)
+		stream, err = kustomize.Render(filepath.Join(opts.Root, source.Path), source.Kustomize, build)
 		if errors.Is(err, kustomize.ErrConflict) {
-			return "", fmt.Errorf("source %s path %q %w: %w", source.RepoURL, source.Path, errUnrenderable, err)
+			return "", "", fmt.Errorf("source %s path %q %w: %w", source.RepoURL, source.Path, errUnrenderable, err)
 		}
-		return stream, err
+		return stream, "", err
 	default:
-		slog.Warn("skipping source of a kind not rendered", "application", name, "kind", kind.String(), "repo", source.RepoURL, "path", source.Path)
-		return "", nil
+		return "", kind.String() + " sources are not rendered", nil
 	}
 }

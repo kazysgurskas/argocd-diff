@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func TestRenderEmbedsDataAndEscapes(t *testing.T) {
 			Additions: 1, Deletions: 1,
 		}},
 		Additions: 1, Deletions: 1, Modified: 1,
+		Skipped: []diff.SkippedSource{{App: "app.stage.c1", Source: "https://github.com/example/gitops path apps/p", Reason: "</script><b>", Head: true}},
 	}
 	meta := Meta{Title: "repo #1 <x>", Repo: "owner/repo", PRNumber: 1, GeneratedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
@@ -55,6 +57,9 @@ func TestRenderEmbedsDataAndEscapes(t *testing.T) {
 	}
 	if got.Meta.Repo != "owner/repo" || len(got.Result.Files) != 1 || got.Result.Files[0].Hunks[0].Lines[0].Text != "script: </script><b>&" {
 		t.Errorf("round trip lost data: %+v", got)
+	}
+	if !reflect.DeepEqual(got.Result.Skipped, result.Skipped) {
+		t.Errorf("skipped sources = %+v, want %+v", got.Result.Skipped, result.Skipped)
 	}
 }
 
