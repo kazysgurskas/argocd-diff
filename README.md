@@ -163,8 +163,11 @@ A few things worth knowing:
   some charts, the file is shown as deleted and added again. Setting
   `helm.skipTests` leaves test hooks out. Secret values are redacted, so a
   random password doesn't show up.
-- **Chart cache:** charts are downloaded once into `--charts-dir` and reused
-  afterwards. Cache this directory in CI.
+- **Chart cache:** charts are kept in `--charts-dir`, by repository, chart
+  and version, and a chart at an exact version is downloaded only once.
+  A `targetRevision` that is a range, such as `1.2.*`, or empty, which
+  means the latest, is resolved again on every run, as ArgoCD resolves it.
+  Cache this directory in CI.
 ```console
 $ argocd-diff --help
 Render the ArgoCD Applications of two checkouts of a GitOps repository and
