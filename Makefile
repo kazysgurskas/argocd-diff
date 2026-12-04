@@ -30,9 +30,12 @@ test:
 clean:
 	rm -rf bin/
 
+DOCKER_ARCH ?= $(shell go env GOARCH)
+
 .PHONY: docker
-docker:
-	docker build -t argocd-diff:$(VERSION) .
+docker: ## Build an image for this machine, from a binary laid out as GoReleaser lays it out
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(DOCKER_ARCH) go build -ldflags "$(LDFLAGS)" -o bin/docker/linux/$(DOCKER_ARCH)/argocd-diff ./cmd/argocd-diff
+	docker build --platform linux/$(DOCKER_ARCH) -f Dockerfile -t argocd-diff:$(VERSION) bin/docker
 
 .PHONY: smoke
 smoke: build ## Hydrate and diff the example in test/smoke/
