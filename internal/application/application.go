@@ -54,6 +54,8 @@ type HelmSource struct {
 	ValueFiles              []string `yaml:"valueFiles,omitempty"`
 	IgnoreMissingValueFiles bool     `yaml:"ignoreMissingValueFiles,omitempty"`
 	Values                  string   `yaml:"values,omitempty"`
+	SkipCRDs                bool     `yaml:"skipCrds,omitempty"`
+	SkipTests               bool     `yaml:"skipTests,omitempty"`
 }
 
 // DirectorySource holds the directory settings of a source.

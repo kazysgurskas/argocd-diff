@@ -150,7 +150,7 @@ func TestBuildDependenciesArchivesLocalDependency(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(got, ".git")); err == nil {
 		t.Error(".git was copied")
 	}
-	out, err := Render(got, "rel", "ns", DefaultKubeVersion, nil)
+	out, err := Render(got, RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestBuildDependenciesRebuildsLocalDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Render(got, "rel", "ns", DefaultKubeVersion, nil)
+	out, err := Render(got, RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
