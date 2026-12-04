@@ -82,8 +82,32 @@ type SkippedSource struct {
 	Reason string
 }
 
-// Render renders every source of app and returns the manifests in source
-// order, with the sources it left out.
+// RepeatedResource is an object that an Application renders more than
+// once. Render keeps the last copy, as ArgoCD does.
+type RepeatedResource struct {
+	// Application is the name of the Application that renders the object.
+	Application string
+	// Path is where the copy kept is written below the Application's
+	// directory, with forward slashes.
+	Path string
+	// Count is how many times the Application renders the object.
+	Count int
+}
+
+// Rendered is what Render makes of an Application.
+type Rendered struct {
+	// Manifests are the objects the Application renders, in source order,
+	// each with a path of its own.
+	Manifests []Manifest
+	// Skipped are the sources Render left out.
+	Skipped []SkippedSource
+	// Repeated are the objects rendered more than once.
+	Repeated []RepeatedResource
+}
+
+// Render renders every source of app into the manifests it would deploy,
+// and says which sources it left out and which objects it found more than
+// once.
 //
 // A source that only lends its files under a ref renders nothing. A chart
 // named by chart is pulled from its Helm repository. Every other source is
@@ -106,14 +130,18 @@ type SkippedSource struct {
 // placed, fails the render. With opts.SkipUnrenderable it is left out
 // instead, and so is an Application whose sources share a ref. A failure
 // to render a source always fails.
-func Render(app application.Application, opts Options) ([]Manifest, []SkippedSource, error) {
+//
+// An object rendered more than once, by one source or by several, is kept
+// once, its last copy, as ArgoCD does. Different objects that would be
+// written to one path get paths of their own, as Manifest.Path describes.
+func Render(app application.Application, opts Options) (Rendered, error) {
 	name := app.Metadata.Name
 	refs, err := app.RefSources()
 	if err != nil {
 		if !opts.SkipUnrenderable {
-			return nil, nil, err
+			return Rendered{}, err
 		}
-		return nil, []SkippedSource{{Application: name, Reason: err.Error()}}, nil
+		return Rendered{Skipped: []SkippedSource{{Application: name, Reason: err.Error()}}}, nil
 	}
 	checkout := checkoutRepo{url: opts.RepoURL}
 	if checkout.url == "" {
@@ -126,7 +154,7 @@ func Render(app application.Application, opts Options) ([]Manifest, []SkippedSou
 		stream, reason, err := renderSource(source, app, refs, checkout, opts)
 		if err != nil {
 			if !opts.SkipUnrenderable || !errors.Is(err, errUnrenderable) {
-				return nil, nil, err
+				return Rendered{}, err
 			}
 			reason = err.Error()
 		}
@@ -136,11 +164,12 @@ func Render(app application.Application, opts Options) ([]Manifest, []SkippedSou
 		}
 		parsed, err := parseManifests(stream)
 		if err != nil {
-			return nil, nil, err
+			return Rendered{}, err
 		}
 		manifests = append(manifests, parsed...)
 	}
-	return manifests, skipped, nil
+	manifests, repeated := placeManifests(name, manifests)
+	return Rendered{Manifests: manifests, Skipped: skipped, Repeated: repeated}, nil
 }
 
 // renderSource renders one source of app. It returns an empty stream for a

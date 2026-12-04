@@ -21,14 +21,15 @@ type MarkdownOptions struct {
 // it zero.
 const DefaultCollapseAfter = 8
 
-// maxSkippedListed is how many sources that were not rendered the summary
-// lists before it refers to the report for the rest.
-const maxSkippedListed = 20
+// maxWarningsListed is how many entries each list of the warning block
+// holds before it refers to the report for the rest.
+const maxWarningsListed = 20
 
 // WriteMarkdown writes a GitHub-flavoured Markdown summary of result to w,
 // meant for a pull request comment: a totals line and a table with one row
 // per application, project and cluster, then a warning that lists the
-// sources that were not rendered, if any were.
+// sources that were not rendered and the objects rendered more than once,
+// if there are any.
 func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error {
 	if result == nil {
 		result = &diff.Result{}
@@ -41,7 +42,7 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 	var b strings.Builder
 	if len(result.Files) == 0 {
 		b.WriteString("**No rendered changes.** The manifests of the affected applications are identical before and after this pull request.\n")
-		writeSkipped(&b, result.Skipped)
+		writeWarnings(&b, result)
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -72,43 +73,72 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 	if collapse {
 		b.WriteString("\n</details>\n")
 	}
-	writeSkipped(&b, result.Skipped)
+	writeWarnings(&b, result)
 
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
-// writeSkipped writes a GitHub warning block that lists the sources that
-// were not rendered, so that a reader doesn't take their absence from the
-// summary for no change. It writes nothing when every source was rendered.
-func writeSkipped(b *strings.Builder, skipped []diff.SkippedSource) {
-	if len(skipped) == 0 {
+// writeWarnings writes a GitHub warning block that lists the sources that
+// were not rendered and the objects rendered more than once, so that a
+// reader doesn't take what the summary leaves out for no change. It writes
+// nothing when there is neither.
+func writeWarnings(b *strings.Builder, result *diff.Result) {
+	if len(result.Skipped) == 0 && len(result.Repeated) == 0 {
 		return
 	}
-	theirs := "their changes don't"
-	if len(skipped) == 1 {
-		theirs = "its changes don't"
+	b.WriteString("\n> [!WARNING]\n")
+	if skipped := result.Skipped; len(skipped) > 0 {
+		theirs := "their changes don't"
+		if len(skipped) == 1 {
+			theirs = "its changes don't"
+		}
+		fmt.Fprintf(b, "> **%s not rendered**, so %s show here:\n", plural(len(skipped), "source"), theirs)
+		lines := make([]string, len(skipped))
+		for i, s := range skipped {
+			lines[i] = "`" + s.App + "`"
+			if s.Source != "" {
+				lines[i] += " `" + s.Source + "`"
+			}
+			// A reason can span lines, which would end the quote.
+			lines[i] += ": " + strings.Join(strings.Fields(s.Reason), " ") + sideNote(s.Base, s.Head)
+		}
+		writeWarningList(b, lines)
 	}
-	fmt.Fprintf(b, "\n> [!WARNING]\n> **%s not rendered**, so %s show here:\n", plural(len(skipped), "source"), theirs)
-	for i, s := range skipped {
-		if i == maxSkippedListed {
-			fmt.Fprintf(b, "> - and %d more, listed in the report\n", len(skipped)-i)
-			break
+	if repeated := result.Repeated; len(repeated) > 0 {
+		if len(result.Skipped) > 0 {
+			b.WriteString(">\n")
 		}
-		line := "`" + s.App + "`"
-		if s.Source != "" {
-			line += " `" + s.Source + "`"
+		fmt.Fprintf(b, "> **%s rendered more than once**; like ArgoCD, only the last copy of each is kept:\n", plural(len(repeated), "resource"))
+		lines := make([]string, len(repeated))
+		for i, r := range repeated {
+			lines[i] = fmt.Sprintf("`%s` `%s`: %d times%s", r.App, r.Path, r.Count, sideNote(r.Base, r.Head))
 		}
-		// A reason can span lines, which would end the quote.
-		line += ": " + strings.Join(strings.Fields(s.Reason), " ")
-		switch {
-		case s.Base && !s.Head:
-			line += " (base only)"
-		case s.Head && !s.Base:
-			line += " (head only)"
+		writeWarningList(b, lines)
+	}
+}
+
+// writeWarningList writes lines as a list inside a warning block, the first
+// maxWarningsListed of them, then a pointer to the report for the rest.
+func writeWarningList(b *strings.Builder, lines []string) {
+	for i, line := range lines {
+		if i == maxWarningsListed {
+			fmt.Fprintf(b, "> - and %d more, listed in the report\n", len(lines)-i)
+			return
 		}
 		fmt.Fprintf(b, "> - %s\n", line)
 	}
+}
+
+// sideNote marks something found on only one side of the diff.
+func sideNote(base, head bool) string {
+	switch {
+	case base && !head:
+		return " (base only)"
+	case head && !base:
+		return " (head only)"
+	}
+	return ""
 }
 
 type appRow struct {

@@ -129,6 +129,24 @@ func TestSkippedSources(t *testing.T) {
 	}
 }
 
+// TestRepeatedResources pins that the objects rendered more than once in
+// base and in head are merged into one sorted list, with an object repeated
+// as often on both sides listed once.
+func TestRepeatedResources(t *testing.T) {
+	config := hydrate.RepeatedResource{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 2}
+	more := hydrate.RepeatedResource{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 3}
+	job := hydrate.RepeatedResource{Application: "jobs", Path: "jobs/Job/migrate.yaml", Count: 2}
+	got := repeatedResources([]hydrate.RepeatedResource{config, job}, []hydrate.RepeatedResource{more, config})
+	want := []diff.RepeatedResource{
+		{App: "jobs", Path: job.Path, Count: 2, Base: true},
+		{App: "web", Path: config.Path, Count: 2, Base: true, Head: true},
+		{App: "web", Path: config.Path, Count: 3, Head: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("repeatedResources() = %+v, want %+v", got, want)
+	}
+}
+
 // TestRootHintsNoHydrate pins the error for a rendered tree given without
 // --no-hydrate: it names the flag.
 func TestRootHintsNoHydrate(t *testing.T) {

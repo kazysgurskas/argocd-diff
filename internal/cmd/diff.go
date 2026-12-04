@@ -93,6 +93,7 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 
 	var apps diff.Applications
 	var skipped []diff.SkippedSource
+	var repeated []diff.RepeatedResource
 	if o.noHydrate {
 		apps, err = applicationsOf(baseDir, o.baseApplications, headDir, o.headApplications)
 		if err != nil {
@@ -114,17 +115,21 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 			return err
 		}
 		var baseApps, headApps diff.Applications
-		var baseSkipped, headSkipped []hydrate.SkippedSource
-		if baseDir, baseApps, baseSkipped, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
+		var baseWarnings, headWarnings renderWarnings
+		if baseDir, baseApps, baseWarnings, err = hydrateSide(baseDir, filepath.Join(rendered, "base"), o.applications, opts); err != nil {
 			return fmt.Errorf("base: %w", err)
 		}
-		if headDir, headApps, headSkipped, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
+		if headDir, headApps, headWarnings, err = hydrateSide(headDir, filepath.Join(rendered, "head"), o.applications, opts); err != nil {
 			return fmt.Errorf("head: %w", err)
 		}
 		apps = baseApps.Merge(headApps)
-		skipped = skippedSources(baseSkipped, headSkipped)
+		skipped = skippedSources(baseWarnings.skipped, headWarnings.skipped)
+		repeated = repeatedResources(baseWarnings.repeated, headWarnings.repeated)
 	}
-	result, err := diff.Compare(baseDir, headDir, diff.Options{Context: o.context, FullTextLimit: o.fullTextLimit, Applications: apps, Skipped: skipped})
+	result, err := diff.Compare(baseDir, headDir, diff.Options{
+		Context: o.context, FullTextLimit: o.fullTextLimit,
+		Applications: apps, Skipped: skipped, Repeated: repeated,
+	})
 	if err != nil {
 		return err
 	}
@@ -179,53 +184,74 @@ func writeSummary(path string, result *diff.Result) error {
 
 // hydrateSide renders the Applications in the file at applications, relative
 // to the checkout at root, into out, replacing whatever an earlier run left
-// there, and returns out with the index of what it rendered and the
-// sources it left out.
-func hydrateSide(root, out, applications string, opts hydrate.Options) (string, diff.Applications, []hydrate.SkippedSource, error) {
+// there, and returns out with the index of what it rendered and its
+// warnings.
+func hydrateSide(root, out, applications string, opts hydrate.Options) (string, diff.Applications, renderWarnings, error) {
 	file := filepath.Join(root, applications)
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
-		return "", nil, nil, fmt.Errorf("%s has no %s; if it is a rendered tree rather than a checkout, pass --no-hydrate", root, applications)
+		return "", nil, renderWarnings{}, fmt.Errorf("%s has no %s; if it is a rendered tree rather than a checkout, pass --no-hydrate", root, applications)
 	}
 	if err := os.RemoveAll(out); err != nil {
-		return "", nil, nil, err
+		return "", nil, renderWarnings{}, err
 	}
 	opts.Root = root
-	apps, skipped, err := hydrateTree(file, out, opts)
+	apps, warnings, err := hydrateTree(file, out, opts)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, renderWarnings{}, err
 	}
-	return out, diff.IndexApplications(apps), skipped, nil
+	return out, diff.IndexApplications(apps), warnings, nil
+}
+
+// sides says on which side of the diff something was found.
+type sides struct {
+	base, head bool
+}
+
+// mergeSides lists every item that base or head holds once, with the sides
+// it was found on.
+func mergeSides[T comparable](base, head []T) map[T]sides {
+	merged := make(map[T]sides, len(base)+len(head))
+	for _, item := range base {
+		found := merged[item]
+		found.base = true
+		merged[item] = found
+	}
+	for _, item := range head {
+		found := merged[item]
+		found.head = true
+		merged[item] = found
+	}
+	return merged
 }
 
 // skippedSources merges the sources left out of base and of head into the
 // list the report shows, sorted by application, source and reason. A source
 // left out of both sides for the same reason is listed once.
 func skippedSources(base, head []hydrate.SkippedSource) []diff.SkippedSource {
-	merged := map[hydrate.SkippedSource]*diff.SkippedSource{}
-	mark := func(sources []hydrate.SkippedSource, isHead bool) {
-		for _, s := range sources {
-			m := merged[s]
-			if m == nil {
-				m = &diff.SkippedSource{App: s.Application, Source: s.Source, Reason: s.Reason}
-				merged[s] = m
-			}
-			if isHead {
-				m.Head = true
-			} else {
-				m.Base = true
-			}
-		}
-	}
-	mark(base, false)
-	mark(head, true)
+	merged := mergeSides(base, head)
 	skipped := make([]diff.SkippedSource, 0, len(merged))
-	for _, m := range merged {
-		skipped = append(skipped, *m)
+	for s, found := range merged {
+		skipped = append(skipped, diff.SkippedSource{App: s.Application, Source: s.Source, Reason: s.Reason, Base: found.base, Head: found.head})
 	}
 	slices.SortFunc(skipped, func(a, b diff.SkippedSource) int {
 		return cmp.Or(strings.Compare(a.App, b.App), strings.Compare(a.Source, b.Source), strings.Compare(a.Reason, b.Reason))
 	})
 	return skipped
+}
+
+// repeatedResources merges the objects rendered more than once in base and
+// in head into the list the report shows, sorted by application and path.
+// An object repeated as often on both sides is listed once.
+func repeatedResources(base, head []hydrate.RepeatedResource) []diff.RepeatedResource {
+	merged := mergeSides(base, head)
+	repeated := make([]diff.RepeatedResource, 0, len(merged))
+	for r, found := range merged {
+		repeated = append(repeated, diff.RepeatedResource{App: r.Application, Path: r.Path, Count: r.Count, Base: found.base, Head: found.head})
+	}
+	slices.SortFunc(repeated, func(a, b diff.RepeatedResource) int {
+		return cmp.Or(strings.Compare(a.App, b.App), strings.Compare(a.Path, b.Path), cmp.Compare(a.Count, b.Count))
+	})
+	return repeated
 }
 
 // applicationsOf reads the Application resources of both rendered trees: the

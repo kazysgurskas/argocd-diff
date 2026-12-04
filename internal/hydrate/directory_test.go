@@ -85,7 +85,8 @@ func TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory(t *testing.T) {
 		{RepoURL: "https://github.com/example/gitops", Path: "dir", Directory: &application.DirectorySource{}},
 		{RepoURL: "https://github.com/example/gitops", Path: "apps/web"},
 	}
-	manifests, _, err := Render(app, Options{Root: root})
+	rendered, err := Render(app, Options{Root: root})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,8 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "k"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/gitops", Path: "apps/k"}
-	manifests, _, err := Render(app, Options{Root: root})
+	rendered, err := Render(app, Options{Root: root})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +117,8 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	}
 
 	app.Spec.Source.Kustomize = &application.KustomizeSource{NamePrefix: "stage-"}
-	manifests, _, err = Render(app, Options{Root: root})
+	rendered, err = Render(app, Options{Root: root})
+	manifests = rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +134,8 @@ func TestRenderLeavesOutPluginSources(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "p"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/gitops", Path: "apps/p", Plugin: &application.PluginSource{}}
-	manifests, skipped, err := Render(app, Options{Root: t.TempDir()})
+	rendered, err := Render(app, Options{Root: t.TempDir()})
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("manifests = %+v, err = %v; want none and nil", manifests, err)
 	}
@@ -158,7 +162,9 @@ func TestRenderSkipsPathSourcesFromAnotherRepository(t *testing.T) {
 		{RepoURL: "https://github.com/example/gitops", Ref: "values"},
 	}
 
-	manifests, skipped, err := Render(app, Options{Root: root})
+	rendered, err := Render(app, Options{Root: root})
+
+	manifests, skipped := rendered.Manifests, rendered.Skipped
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +191,8 @@ func TestRenderReadsDirectorySourcesWithoutValuesSource(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "web"
 	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/ip-lists", Path: "apps/web", Directory: &application.DirectorySource{}}
-	manifests, _, err := Render(app, Options{Root: root})
+	rendered, err := Render(app, Options{Root: root})
+	manifests := rendered.Manifests
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +216,33 @@ func TestRenderDirectoryResolvesAgainstRoot(t *testing.T) {
 	}
 	if _, err := renderDirectory(source, Options{}); err == nil {
 		t.Error("with no Root the path is relative to the working directory, where apps/web does not exist")
+	}
+}
+
+// TestRenderKeepsTheLastCopyOfARepeatedObject pins that an object two
+// sources both render is kept once, from the later source, as ArgoCD does,
+// and is reported as repeated.
+func TestRenderKeepsTheLastCopyOfARepeatedObject(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"apps/a/config.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config\n  namespace: shop\ndata:\n  from: a\n",
+		"apps/b/config.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config\n  namespace: shop\ndata:\n  from: b\n",
+	})
+	var app application.Application
+	app.Metadata.Name = "web"
+	app.Spec.Sources = []*application.Source{
+		{RepoURL: "https://github.com/example/gitops", Path: "apps/a", Directory: &application.DirectorySource{}},
+		{RepoURL: "https://github.com/example/gitops", Path: "apps/b", Directory: &application.DirectorySource{}},
+	}
+	rendered, err := Render(app, Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rendered.Manifests) != 1 || !strings.Contains(rendered.Manifests[0].Content, "from: b") {
+		t.Errorf("manifests = %+v, want the copy from the later source", rendered.Manifests)
+	}
+	want := []RepeatedResource{{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 2}}
+	if !slices.Equal(rendered.Repeated, want) {
+		t.Errorf("repeated = %+v, want %+v", rendered.Repeated, want)
 	}
 }

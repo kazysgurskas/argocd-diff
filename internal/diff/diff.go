@@ -90,6 +90,22 @@ type SkippedSource struct {
 	Head bool `json:"head,omitempty"`
 }
 
+// RepeatedResource is an object that an Application renders more than once
+// on one side or both. Like ArgoCD, the render keeps the last copy, so the
+// comparison cannot show a change to the others.
+type RepeatedResource struct {
+	// App is the name of the Application that renders the object.
+	App string `json:"app"`
+	// Path is the file the copy kept is written to, relative to the
+	// Application's directory.
+	Path string `json:"path"`
+	// Count is how many times the Application renders the object.
+	Count int `json:"count"`
+	// Base and Head say on which side the object was repeated.
+	Base bool `json:"base,omitempty"`
+	Head bool `json:"head,omitempty"`
+}
+
 // Result is the comparison of two trees.
 type Result struct {
 	Files     []File `json:"files"`
@@ -100,6 +116,8 @@ type Result struct {
 	Modified  int    `json:"modified"`
 	// Skipped is Options.Skipped, carried to the report.
 	Skipped []SkippedSource `json:"skipped,omitempty"`
+	// Repeated is Options.Repeated, carried to the report.
+	Repeated []RepeatedResource `json:"repeated,omitempty"`
 }
 
 // Options tune a comparison. The zero value asks for no context and no full
@@ -119,6 +137,9 @@ type Options struct {
 	// Skipped lists the sources that were not rendered into the trees, for
 	// the report to warn about.
 	Skipped []SkippedSource
+	// Repeated lists the objects rendered more than once, for the report
+	// to warn about.
+	Repeated []RepeatedResource
 }
 
 // Defaults for Options, used by the command line.
@@ -171,7 +192,7 @@ func Compare(baseDir, headDir string, opts Options) (*Result, error) {
 	}
 	sort.Strings(sorted)
 
-	result := &Result{Skipped: opts.Skipped}
+	result := &Result{Skipped: opts.Skipped, Repeated: opts.Repeated}
 	for _, p := range sorted {
 		b, inBase := base[p]
 		h, inHead := head[p]
