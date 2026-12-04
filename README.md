@@ -153,6 +153,13 @@ A few things worth knowing:
 - **Kubernetes version:** there's no cluster to contact, so charts are rendered
   for `--kube-version`. If a chart's `kubeVersion` constraint rules that
   version out, you'll get a clear error.
+- **Random values:** a chart that calls `randAlphaNum`, `uuidv4`, `now` or
+  another function whose result changes on every render renders
+  differently every time, in ArgoCD too, so those lines show as changed in
+  every diff. When the random part is in a name, as in the test Pods of
+  some charts, the file is shown as deleted and added again. Setting
+  `helm.skipTests` leaves test hooks out. Secret values are redacted, so a
+  random password doesn't show up.
 - **Chart cache:** charts are downloaded once into `--charts-dir` and reused
   afterwards. Cache this directory in CI.
 ```console
