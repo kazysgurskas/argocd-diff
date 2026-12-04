@@ -296,7 +296,17 @@ text is embedded so you can expand context in the browser (default 2000).
  
 The diff is embedded as JSON and drawn in the browser, and only what's on
 screen gets rendered. Reports with hundreds of changed manifests stay small
-and fast. Secrets are already redacted before the diff is made.
+and fast.
+
+### Secrets
+
+Every value under a Secret's `data` and `stringData` is redacted before the
+diff is made. Each value becomes a short HMAC of the Secret, the key and the
+value, keyed by a random key made for the run, such as
+`***REDACTED:3f9a1c0e***`. A changed value shows as a changed line, and an
+unchanged one doesn't, but the value itself can't be read, and values can't
+be compared between runs. `argocd-diff hydrate` writes `***REDACTED***` for
+every value.
  
 ### Markdown summary
  
@@ -304,7 +314,7 @@ and fast. Secrets are already redacted before the diff is made.
  
 - a totals line, e.g. "11 manifests changed: 4 added, 6 modified, 1 deleted"
 - a table with one row per application, project and cluster (collapsed if it
-  has more than eight rows)
+  has more than eight rows, and cut at 300, with the rest in the report)
 - a warning that lists the sources that weren't rendered, and why, and the
   resources rendered more than once, with the first twenty of each in the
   summary and the rest in the report

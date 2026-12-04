@@ -1,6 +1,8 @@
 package hydrate
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -147,8 +149,26 @@ func fileName(name string) string {
 	return unsafeFileNameChars.Replace(name)
 }
 
-// redactedValue stands in for every Secret value.
+// redactedValue stands in for every Secret value when there is no
+// redaction key.
 const redactedValue = "***REDACTED***"
+
+// redactedValueOf stands in for the value of one key of a Secret. With a
+// redaction key, it holds the start of an HMAC of the Secret's namespace
+// and name, the key and the value, so that between two renders made with
+// one key a changed value shows as changed and an unchanged one does not,
+// while the value itself can't be told. Without a key it is redactedValue.
+func redactedValueOf(redactionKey []byte, namespace, name, key string, value any) string {
+	if len(redactionKey) == 0 {
+		return redactedValue
+	}
+	mac := hmac.New(sha256.New, redactionKey)
+	for _, part := range []string{namespace, name, key, fmt.Sprint(value)} {
+		mac.Write([]byte(part))
+		mac.Write([]byte{0})
+	}
+	return fmt.Sprintf("***REDACTED:%x***", mac.Sum(nil)[:4])
+}
 
 // documentSeparator matches the "---" that starts a YAML document.
 var documentSeparator = regexp.MustCompile(`(?m)^---`)
@@ -156,7 +176,7 @@ var documentSeparator = regexp.MustCompile(`(?m)^---`)
 // parseManifests splits a YAML stream into manifests. Documents without a
 // kind, or without a name or generateName, are skipped. Secret values are
 // redacted; every other document is kept as written.
-func parseManifests(stream string) ([]Manifest, error) {
+func parseManifests(stream string, redactionKey []byte) ([]Manifest, error) {
 	var manifests []Manifest
 	for _, doc := range documentSeparator.Split(stream, -1) {
 		doc = strings.TrimSpace(doc)
@@ -184,7 +204,7 @@ func parseManifests(stream string) ([]Manifest, error) {
 		}
 		if obj.Kind == "Secret" {
 			var err error
-			if doc, err = redactSecret(doc); err != nil {
+			if doc, err = redactSecret(doc, obj.Metadata.Namespace, name, redactionKey); err != nil {
 				return nil, err
 			}
 		}
@@ -200,9 +220,10 @@ func parseManifests(stream string) ([]Manifest, error) {
 	return manifests, nil
 }
 
-// redactSecret replaces every value under data and stringData with
-// redactedValue, keeping the keys, and returns the document re-marshalled.
-func redactSecret(doc string) (string, error) {
+// redactSecret replaces every value under data and stringData of the
+// Secret namespace/name with what redactedValueOf makes of it, keeping the
+// keys, and returns the document re-marshalled.
+func redactSecret(doc, namespace, name string, redactionKey []byte) (string, error) {
 	var obj map[string]any
 	if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
 		return "", fmt.Errorf("parse secret: %w", err)
@@ -213,8 +234,8 @@ func redactSecret(doc string) (string, error) {
 			continue
 		}
 		redacted := make(map[string]any, len(values))
-		for key := range values {
-			redacted[key] = redactedValue
+		for key, value := range values {
+			redacted[key] = redactedValueOf(redactionKey, namespace, name, key, value)
 		}
 		obj[field] = redacted
 	}

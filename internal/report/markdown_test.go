@@ -91,6 +91,30 @@ func TestMarkdownCollapsesLargeTables(t *testing.T) {
 	}
 }
 
+// TestMarkdownCapsTheTable pins that the table lists at most maxTableRows
+// applications and says how many more the report lists, so that a summary
+// stays within GitHub's limit for a comment.
+func TestMarkdownCapsTheTable(t *testing.T) {
+	r := &diff.Result{}
+	for i := range maxTableRows + 2 {
+		r.Files = append(r.Files, file(fmt.Sprintf("app-%04d", i), "prod", "euw2", "ns", "ConfigMap", "cm", diff.StatusModified, 1, 1))
+	}
+	r.Modified = len(r.Files)
+	out := render(t, r, MarkdownOptions{})
+	if got := strings.Count(out, "| `app-"); got != maxTableRows {
+		t.Errorf("table rows = %d, want %d", got, maxTableRows)
+	}
+	if !strings.Contains(out, "| `app-0299` |") || strings.Contains(out, "| `app-0300` |") {
+		t.Errorf("the table does not end at the cap:\n%s", out[len(out)-400:])
+	}
+	if !strings.Contains(out, "\nThe report lists 2 more applications.\n\n</details>") {
+		t.Errorf("no count of the applications left out:\n%s", out[len(out)-400:])
+	}
+	if !strings.Contains(out, "<summary>302 applications</summary>") {
+		t.Errorf("the summary line does not count every application:\n%s", out[:300])
+	}
+}
+
 // TestMarkdownWarnsAboutSkippedSources pins that sources that were not
 // rendered are listed in a warning, whether or not anything changed, with
 // the side they were left out of when it is only one, a reason that spans

@@ -2,6 +2,7 @@ package hydrate
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ stringData:
 `
 
 func TestParseManifestsSplitsAndIdentifies(t *testing.T) {
-	manifests, err := parseManifests(stream)
+	manifests, err := parseManifests(stream, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestParseManifestsSplitsAndIdentifies(t *testing.T) {
 }
 
 func TestParseManifestsRedactsSecrets(t *testing.T) {
-	manifests, err := parseManifests(stream)
+	manifests, err := parseManifests(stream, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,14 +100,59 @@ func TestParseManifestsRedactsSecrets(t *testing.T) {
 	}
 }
 
+// TestParseManifestsRedactsSecretsWithAKey pins the redaction a key makes:
+// each value becomes a short HMAC, so that with one key a value shows as
+// changed only when it changed, the same value in another Secret or under
+// another key looks different, and the value itself never shows.
+func TestParseManifestsRedactsSecretsWithAKey(t *testing.T) {
+	secret := func(name, key, value string) string {
+		return "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: " + name + "\n  namespace: shop\nstringData:\n  " + key + ": " + value + "\n"
+	}
+	redacted := func(redactionKey []byte, doc string) string {
+		t.Helper()
+		manifests, err := parseManifests(doc, redactionKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, value, _ := strings.Cut(manifests[0].Content, "stringData:\n")
+		return strings.TrimSpace(value)
+	}
+	key, other := []byte("one key"), []byte("another key")
+	base := redacted(key, secret("web", "password", "hunter2"))
+
+	if !regexp.MustCompile(`^password: '\*\*\*REDACTED:[0-9a-f]{8}\*\*\*'$`).MatchString(base) {
+		t.Errorf("redacted value = %q, want an 8-digit HMAC", base)
+	}
+	if strings.Contains(base, "hunter2") {
+		t.Errorf("the value leaked: %q", base)
+	}
+	for _, tt := range []struct {
+		name string
+		got  string
+		same bool
+	}{
+		{name: "the same value", got: redacted(key, secret("web", "password", "hunter2")), same: true},
+		{name: "a changed value", got: redacted(key, secret("web", "password", "hunter3"))},
+		{name: "the same value in another Secret", got: redacted(key, secret("api", "password", "hunter2"))},
+		{name: "the same value with another key", got: redacted(other, secret("web", "password", "hunter2"))},
+	} {
+		if (tt.got == base) != tt.same {
+			t.Errorf("%s: %q against %q, want same = %v", tt.name, tt.got, base, tt.same)
+		}
+	}
+	if got := redacted(nil, secret("web", "password", "hunter2")); got != "password: '***REDACTED***'" {
+		t.Errorf("without a key: %q, want the plain placeholder", got)
+	}
+}
+
 func TestParseManifestsRejectsBadYAML(t *testing.T) {
-	if _, err := parseManifests("---\nkind: [\n"); err == nil {
+	if _, err := parseManifests("---\nkind: [\n", nil); err == nil {
 		t.Error("expected a parse error")
 	}
 }
 
 func TestParseManifestsEmptyStream(t *testing.T) {
-	manifests, err := parseManifests("")
+	manifests, err := parseManifests("", nil)
 	if err != nil || len(manifests) != 0 {
 		t.Errorf("got %v, %v for an empty stream", manifests, err)
 	}
@@ -184,7 +230,7 @@ func TestPlaceManifests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			manifests, err := parseManifests(tt.stream)
+			manifests, err := parseManifests(tt.stream, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
