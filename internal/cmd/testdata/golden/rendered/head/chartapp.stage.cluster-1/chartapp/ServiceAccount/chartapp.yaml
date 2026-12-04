@@ -1,0 +1,11 @@
+---
+# Source: chartapp/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chartapp
+  namespace: chartapp
+  labels:
+    app.kubernetes.io/name: chartapp
+    app.kubernetes.io/instance: chartapp
+    app.kubernetes.io/managed-by: Helm

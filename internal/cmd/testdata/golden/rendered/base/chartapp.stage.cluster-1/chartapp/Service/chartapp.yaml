@@ -1,0 +1,18 @@
+---
+# Source: chartapp/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: chartapp
+  namespace: chartapp
+  labels:
+    app.kubernetes.io/name: chartapp
+    app.kubernetes.io/instance: chartapp
+    app.kubernetes.io/managed-by: Helm
+spec:
+  selector:
+    app.kubernetes.io/instance: chartapp
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

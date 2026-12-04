@@ -46,3 +46,13 @@ Everything the run produces goes under `out/` (the rendered trees as `base/`
 and `head/`, `diff.html` and `diff.md`) and `cache/`, which are gitignored, as
 is `local/`: put your own scenarios there, for example two checkouts of a real
 repository with their `applications.yaml`, and run `./test/smoke/run.sh local/<name>`.
+
+`go test ./internal/cmd` renders `example/` too, together with one more
+application whose chart is pulled from a Helm repository that the test
+serves. It compares the rendered trees and `diff.md` with the golden files in
+`internal/cmd/testdata/golden`. After changing the example, or the way
+anything is rendered, rewrite them and review their diff:
+
+```console
+$ go test ./internal/cmd -run TestRootMatchesGolden -update
+```

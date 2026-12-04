@@ -1,0 +1,4 @@
+replicas: 2
+image:
+  repository: registry.example.com/webapp
+  tag: "1.1.0"
