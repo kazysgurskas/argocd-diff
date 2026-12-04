@@ -37,6 +37,10 @@ type BuildOptions struct {
 	// when the source's kustomize block sets none, as ArgoCD passes the
 	// cluster's. Empty leaves it to helm.
 	KubeVersion string
+	// APIVersions are the API versions helmCharts entries inflate with
+	// when the source's kustomize block sets none, as ArgoCD passes the
+	// cluster's.
+	APIVersions []string
 }
 
 // ParseBuildOptions reads kustomize.buildOptions word by word, as ArgoCD
@@ -117,11 +121,14 @@ func Render(dir string, settings *application.KustomizeSource, build BuildOption
 			options.PluginConfig.HelmConfig.Command = "helm"
 		}
 		options.PluginConfig.HelmConfig.KubeVersion = build.KubeVersion
+		options.PluginConfig.HelmConfig.ApiVersions = build.APIVersions
 		if settings != nil {
 			if settings.KubeVersion != "" {
 				options.PluginConfig.HelmConfig.KubeVersion = settings.KubeVersion
 			}
-			options.PluginConfig.HelmConfig.ApiVersions = settings.APIVersions
+			if len(settings.APIVersions) > 0 {
+				options.PluginConfig.HelmConfig.ApiVersions = settings.APIVersions
+			}
 		}
 	}
 	slog.Info("building kustomization", "path", dir)

@@ -37,6 +37,11 @@ type RenderOptions struct {
 	// --set-string and --set-file flags of `helm template` take them. They
 	// are applied after the value files, in that order.
 	Set, SetString, SetFile []string
+	// APIVersions are added to the Kubernetes API versions Helm knows, as
+	// `helm template --api-versions` adds them, so that a chart's
+	// .Capabilities.APIVersions.Has sees them. Each is group/version or
+	// group/version/Kind.
+	APIVersions []string
 	// SkipCRDs leaves out the chart's crds/ directory, as ArgoCD does for a
 	// source that sets helm.skipCrds.
 	SkipCRDs bool
@@ -72,6 +77,7 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 	install.ReleaseName = opts.Release
 	install.Namespace = opts.Namespace
 	install.KubeVersion = kube
+	install.APIVersions = common.VersionSet(opts.APIVersions)
 	slog.Info("rendering chart", "chart", chart.Name(), "version", chart.Metadata.Version,
 		"release", opts.Release, "namespace", opts.Namespace, "kube_version", kube.Version)
 	released, err := install.Run(chart, merged)

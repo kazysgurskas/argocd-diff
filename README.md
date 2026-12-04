@@ -141,6 +141,15 @@ A few things worth knowing:
 - **Keeping rendered manifests:** `--rendered-dir` saves both sides (as
   `base/` and `head/`) so other tools like kubeconform can scan them.
   Otherwise they go to a temporary directory.
+- **API versions:** charts see Kubernetes' own APIs in
+  `.Capabilities.APIVersions`, plus the ones `--api-versions` names, where
+  ArgoCD passes those the destination cluster serves. Without it, objects
+  that a chart renders only when their API is installed, such as a
+  `ServiceMonitor`, are left out. To pass a cluster's:
+  `--api-versions "$(kubectl api-versions | paste -sd, -)"`. A source's
+  `helm.apiVersions` or `kustomize.apiVersions` replaces the list, and its
+  `helm.kubeVersion` or `kustomize.kubeVersion` replaces `--kube-version`,
+  as in ArgoCD.
 - **Kubernetes version:** there's no cluster to contact, so charts are rendered
   for `--kube-version`. If a chart's `kubeVersion` constraint rules that
   version out, you'll get a clear error.
@@ -189,6 +198,7 @@ Flags:
       --applications string              ArgoCD Application file inside each checkout, as "helm template" of an app-of-apps chart writes it (default "applications.yaml")
       --no-hydrate                       Base and head are already rendered manifest trees, as "argocd-diff hydrate" writes them; diff them as they are
       --kube-version string              Kubernetes version to render Helm charts for (default "1.35.6")
+      --api-versions strings             API versions the clusters serve beyond Kubernetes' own, as group/version or group/version/Kind, which charts see in .Capabilities.APIVersions; may be repeated or comma-separated
       --charts-dir string                Directory pulled Helm charts are kept in between runs (default "cache")
       --repo-url string                  URL of the repository the checkout is of, which tells $<ref>/ value files and paths from other repositories apart (default: the repository the Application's ref sources name)
       --ref-repo <url>=<dir>             Checkout of another repository to read $<ref>/ value files from, as <url>=<dir>: a ref source from <url> lends the files in <dir> and is not counted when the checkout's repository is worked out, so <url> cannot also be --repo-url; may be repeated
@@ -328,6 +338,7 @@ Flags:
       --applications string              ArgoCD Application file to render (default "applications.yaml")
       --rendered-dir string              Directory to write the rendered manifests to (default "rendered")
       --kube-version string              Kubernetes version to render Helm charts for (default "1.35.6")
+      --api-versions strings             API versions the clusters serve beyond Kubernetes' own, as group/version or group/version/Kind, which charts see in .Capabilities.APIVersions; may be repeated or comma-separated
       --charts-dir string                Directory pulled Helm charts are kept in between runs (default "cache")
       --repo-url string                  URL of the repository the checkout is of, which tells $<ref>/ value files and paths from other repositories apart (default: the repository the Application's ref sources name)
       --ref-repo <url>=<dir>             Checkout of another repository to read $<ref>/ value files from, as <url>=<dir>: a ref source from <url> lends the files in <dir> and is not counted when the checkout's repository is worked out, so <url> cannot also be --repo-url; may be repeated

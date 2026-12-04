@@ -110,8 +110,8 @@ func TestLoadKeepsOnlyArgoApplications(t *testing.T) {
 	}
 }
 
-// TestLoadReadsHelmSettings pins that the inline values, parameters and
-// file parameters of a Helm source are read.
+// TestLoadReadsHelmSettings pins that the inline values, parameters, file
+// parameters and Kubernetes and API versions of a Helm source are read.
 func TestLoadReadsHelmSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "applications.yaml")
 	content := `apiVersion: argoproj.io/v1alpha1
@@ -137,6 +137,9 @@ spec:
       fileParameters:
         - name: config
           path: $values/web/config.json
+      kubeVersion: 1.30.0
+      apiVersions:
+        - monitoring.coreos.com/v1
 `
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -159,6 +162,9 @@ spec:
 	wantFileParameters := []HelmFileParameter{{Name: "config", Path: "$values/web/config.json"}}
 	if !slices.Equal(settings.FileParameters, wantFileParameters) {
 		t.Errorf("fileParameters = %+v, want %+v", settings.FileParameters, wantFileParameters)
+	}
+	if settings.KubeVersion != "1.30.0" || !slices.Equal(settings.APIVersions, []string{"monitoring.coreos.com/v1"}) {
+		t.Errorf("kubeVersion = %q, apiVersions = %v", settings.KubeVersion, settings.APIVersions)
 	}
 }
 

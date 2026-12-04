@@ -156,6 +156,58 @@ func TestRenderRejectsMalformedValues(t *testing.T) {
 	}
 }
 
+// TestRenderAddsAPIVersions pins that APIVersions reach a chart's
+// .Capabilities.APIVersions on top of the Kubernetes API versions Helm
+// knows, in both the group/version and the group/version/Kind form.
+func TestRenderAddsAPIVersions(t *testing.T) {
+	chart := t.TempDir()
+	writeFiles(t, chart, map[string]string{
+		"Chart.yaml": "apiVersion: v2\nname: capabilities\nversion: 0.1.0\n",
+		"templates/configmap.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: capabilities
+data:
+  apps: {{ .Capabilities.APIVersions.Has "apps/v1" | quote }}
+  monitoring: {{ .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" | quote }}
+  serviceMonitor: {{ .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" | quote }}
+`,
+	})
+	tests := []struct {
+		name        string
+		apiVersions []string
+		want        []string
+	}{
+		{
+			name: "none",
+			want: []string{`apps: "true"`, `monitoring: "false"`, `serviceMonitor: "false"`},
+		},
+		{
+			name:        "group/version",
+			apiVersions: []string{"monitoring.coreos.com/v1"},
+			want:        []string{`apps: "true"`, `monitoring: "true"`, `serviceMonitor: "false"`},
+		},
+		{
+			name:        "group/version/Kind",
+			apiVersions: []string{"monitoring.coreos.com/v1/ServiceMonitor"},
+			want:        []string{`apps: "true"`, `monitoring: "false"`, `serviceMonitor: "true"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := Render(chart, RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion, APIVersions: tt.apiVersions})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
 func TestRenderRejectsIncompatibleKubeVersion(t *testing.T) {
 	chart := writeChart(t, `">=1.40.0"`)
 	_, err := Render(chart, RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: "1.35.6"})

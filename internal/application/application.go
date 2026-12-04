@@ -59,6 +59,8 @@ type HelmSource struct {
 	FileParameters          []HelmFileParameter `yaml:"fileParameters,omitempty"`
 	SkipCRDs                bool                `yaml:"skipCrds,omitempty"`
 	SkipTests               bool                `yaml:"skipTests,omitempty"`
+	KubeVersion             string              `yaml:"kubeVersion,omitempty"`
+	APIVersions             []string            `yaml:"apiVersions,omitempty"`
 }
 
 // HelmParameter sets one Helm value, as `helm template --set` does, or as

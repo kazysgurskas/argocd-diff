@@ -61,7 +61,9 @@ const webappHeadHelm = `      valuesObject:
 // Each side also gets the webapp Application, whose chart is pulled from a
 // Helm repository the test serves from testdata/charts: 0.1.0 for base and
 // 0.2.0 for head, where valuesObject and parameters override the chart's
-// values. After an intended change, rewrite the golden files with
+// values. The run declares the monitoring.coreos.com/v1 API, which the
+// chart's ServiceMonitor needs. After an intended change, rewrite the golden
+// files with
 //
 //	go test ./internal/cmd -run TestRootMatchesGolden -update
 func TestRootMatchesGolden(t *testing.T) {
@@ -89,6 +91,7 @@ func TestRootMatchesGolden(t *testing.T) {
 	root.SetArgs([]string{
 		"--base", filepath.Join(dir, "base"), "--head", filepath.Join(dir, "head"),
 		"--charts-dir", filepath.Join(dir, "charts"),
+		"--api-versions", "monitoring.coreos.com/v1",
 		"--rendered-dir", filepath.Join(out, "rendered"),
 		"--report", filepath.Join(dir, "diff.html"),
 		"--summary", filepath.Join(out, "diff.md"),
