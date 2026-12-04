@@ -50,12 +50,44 @@ type Source struct {
 
 // HelmSource holds the Helm settings of a source.
 type HelmSource struct {
-	ReleaseName             string   `yaml:"releaseName,omitempty"`
-	ValueFiles              []string `yaml:"valueFiles,omitempty"`
-	IgnoreMissingValueFiles bool     `yaml:"ignoreMissingValueFiles,omitempty"`
-	Values                  string   `yaml:"values,omitempty"`
-	SkipCRDs                bool     `yaml:"skipCrds,omitempty"`
-	SkipTests               bool     `yaml:"skipTests,omitempty"`
+	ReleaseName             string              `yaml:"releaseName,omitempty"`
+	ValueFiles              []string            `yaml:"valueFiles,omitempty"`
+	IgnoreMissingValueFiles bool                `yaml:"ignoreMissingValueFiles,omitempty"`
+	Values                  string              `yaml:"values,omitempty"`
+	ValuesObject            map[string]any      `yaml:"valuesObject,omitempty"`
+	Parameters              []HelmParameter     `yaml:"parameters,omitempty"`
+	FileParameters          []HelmFileParameter `yaml:"fileParameters,omitempty"`
+	SkipCRDs                bool                `yaml:"skipCrds,omitempty"`
+	SkipTests               bool                `yaml:"skipTests,omitempty"`
+}
+
+// HelmParameter sets one Helm value, as `helm template --set` does, or as
+// --set-string does when ForceString is set.
+type HelmParameter struct {
+	Name        string `yaml:"name"`
+	Value       string `yaml:"value"`
+	ForceString bool   `yaml:"forceString,omitempty"`
+}
+
+// HelmFileParameter sets one Helm value to the content of the file at Path,
+// as `helm template --set-file` does. Path is resolved like a value file.
+type HelmFileParameter struct {
+	Name string `yaml:"name"`
+	Path string `yaml:"path"`
+}
+
+// ValuesYAML is the YAML that ArgoCD merges over the value files: the
+// valuesObject when it is set, otherwise values. It is empty when neither
+// is set.
+func (h *HelmSource) ValuesYAML() (string, error) {
+	if h.ValuesObject == nil {
+		return h.Values, nil
+	}
+	out, err := yaml.Marshal(h.ValuesObject)
+	if err != nil {
+		return "", fmt.Errorf("marshal valuesObject: %w", err)
+	}
+	return string(out), nil
 }
 
 // DirectorySource holds the directory settings of a source.

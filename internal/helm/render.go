@@ -12,6 +12,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/strvals"
 )
 
 // DefaultKubeVersion is the Kubernetes version charts are rendered for
@@ -29,6 +30,13 @@ type RenderOptions struct {
 	KubeVersion string
 	// ValueFiles are merged in order, so that later files win.
 	ValueFiles []string
+	// Values is YAML merged over the value files, as ArgoCD merges
+	// helm.values or helm.valuesObject.
+	Values string
+	// Set, SetString and SetFile are name=value pairs, as the --set,
+	// --set-string and --set-file flags of `helm template` take them. They
+	// are applied after Values, in that order.
+	Set, SetString, SetFile []string
 	// SkipCRDs leaves out the chart's crds/ directory, as ArgoCD does for a
 	// source that sets helm.skipCrds.
 	SkipCRDs bool
@@ -51,13 +59,9 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 	if constraint := chart.Metadata.KubeVersion; constraint != "" && !chartutil.IsCompatibleRange(constraint, kube.Version) {
 		return "", fmt.Errorf("chart %s requires kubernetes %s, rendering for %s; pass --kube-version", chart.Name(), constraint, kube.Version)
 	}
-	values := map[string]any{}
-	for _, file := range opts.ValueFiles {
-		fileValues, err := readValues(file)
-		if err != nil {
-			return "", err
-		}
-		mergeValues(values, fileValues)
+	values, err := opts.values()
+	if err != nil {
+		return "", err
 	}
 
 	install := action.NewInstall(new(action.Configuration))
@@ -93,15 +97,56 @@ func isTestHook(hook *release.Hook) bool {
 	return slices.Contains(hook.Events, release.HookTest)
 }
 
-// readValues reads a YAML values file.
-func readValues(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+// values merges the values opts sets in the order `helm template` applies
+// them: the value files, then Values, then the --set, --set-string and
+// --set-file pairs.
+func (opts RenderOptions) values() (map[string]any, error) {
+	values := map[string]any{}
+	for _, file := range opts.ValueFiles {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		fileValues, err := parseValues(data)
+		if err != nil {
+			return nil, fmt.Errorf("parse values file %s: %w", file, err)
+		}
+		mergeValues(values, fileValues)
 	}
+	inline, err := parseValues([]byte(opts.Values))
+	if err != nil {
+		return nil, fmt.Errorf("parse helm values: %w", err)
+	}
+	mergeValues(values, inline)
+	for _, pair := range opts.Set {
+		if err := strvals.ParseInto(pair, values); err != nil {
+			return nil, fmt.Errorf("parse --set %s: %w", pair, err)
+		}
+	}
+	for _, pair := range opts.SetString {
+		if err := strvals.ParseIntoString(pair, values); err != nil {
+			return nil, fmt.Errorf("parse --set-string %s: %w", pair, err)
+		}
+	}
+	readFile := func(path []rune) (any, error) {
+		data, err := os.ReadFile(string(path))
+		return string(data), err
+	}
+	for _, pair := range opts.SetFile {
+		if err := strvals.ParseIntoFile(pair, values, readFile); err != nil {
+			return nil, fmt.Errorf("parse --set-file %s: %w", pair, err)
+		}
+	}
+	return values, nil
+}
+
+// parseValues parses YAML values. It uses yaml.v3 rather than Helm's own
+// parser, which turns every number into a float64, so that large integers
+// render as they are written.
+func parseValues(data []byte) (map[string]any, error) {
 	values := map[string]any{}
 	if err := yaml.Unmarshal(data, &values); err != nil {
-		return nil, fmt.Errorf("parse values file %s: %w", path, err)
+		return nil, err
 	}
 	return values, nil
 }

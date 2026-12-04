@@ -37,6 +37,10 @@ them, and produces:
   `helm dependency build` would
 - Helm hooks and CRDs, rendered as `helm template --include-crds` prints
   them, with the `helm.skipCrds` and `helm.skipTests` settings
+- Helm values from `valueFiles`, `values`, `valuesObject`, `parameters`
+  and `fileParameters`, applied in the order ArgoCD passes them to `helm
+  template`. Build environment variables such as `$ARGOCD_APP_NAME` in
+  parameters aren't substituted.
 - Directories of plain manifests
 - Kustomizations, built with the kustomize library, with the `kustomize:`
   settings ArgoCD applies: `namePrefix`, `nameSuffix`, `namespace`,
@@ -90,8 +94,9 @@ A few things worth knowing:
   `kustomize:`, `directory:` or `plugin:` block wins, and `chart:` means
   Helm. Otherwise the tool looks at the path: a kustomization file means
   Kustomize, a `Chart.yaml` means Helm, and anything else is treated as
-  plain manifests. Plugin sources are skipped with a warning. Value files
-  without a `$` prefix are relative to the chart. `$<ref>/<file>` is
+  plain manifests. Plugin sources are skipped with a warning. Value files,
+  and the paths of `fileParameters`, are relative to the chart unless they
+  start with `$`. `$<ref>/<file>` is
   relative to the root of the repository that the matching `ref` source
   points at, which has to be the checkout or a repository given with
   `--ref-repo <url>=<dir>`. A repository given that way is read from

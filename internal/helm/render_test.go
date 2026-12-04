@@ -59,6 +59,68 @@ func TestRenderMergesValueFilesInOrder(t *testing.T) {
 	}
 }
 
+// TestRenderAppliesValuesInHelmOrder pins the order `helm template`
+// applies values in: the value files, then the inline values, then --set,
+// --set-string and --set-file, each one winning over what came before. A
+// --set value is typed, a --set-string value stays a string, and an
+// integer too large for a float64 keeps its form.
+func TestRenderAppliesValuesInHelmOrder(t *testing.T) {
+	chart := t.TempDir()
+	writeFiles(t, chart, map[string]string{
+		"Chart.yaml": "apiVersion: v2\nname: values\nversion: 0.1.0\n",
+		"templates/values.yaml": `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: values
+data:
+  values: |
+    {{- toYaml .Values | nindent 4 }}
+`,
+	})
+	file := writeValues(t, "a: file\nb: file\nc: file\nd: file\ne: file\n")
+	content := writeValues(t, "from-file")
+	out, err := Render(chart, RenderOptions{
+		Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion,
+		ValueFiles: []string{file},
+		Values:     "b: inline\nc: inline\nd: inline\ne: inline\nlarge: 3000000000\n",
+		Set:        []string{"c=set", "d=set", "e=set", "count=10", `list=x\,y`},
+		SetString:  []string{"d=10", "e=string"},
+		SetFile:    []string{"e=" + content},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"a: file", "b: inline", "c: set", `d: "10"`, "e: from-file",
+		"count: 10", "large: 3000000000", "list: x,y",
+	} {
+		if !strings.Contains(out+"\n", "\n    "+want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderRejectsMalformedValues(t *testing.T) {
+	chart := writeChart(t, `""`)
+	tests := []struct {
+		name string
+		opts RenderOptions
+	}{
+		{name: "values that are not a map", opts: RenderOptions{Values: "- a\n- b\n"}},
+		{name: "a --set pair without a value", opts: RenderOptions{Set: []string{"a"}}},
+		{name: "a --set-file that does not exist", opts: RenderOptions{SetFile: []string{"a=" + filepath.Join(t.TempDir(), "missing")}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := tt.opts
+			opts.Release, opts.Namespace, opts.KubeVersion = "rel", "ns", DefaultKubeVersion
+			if _, err := Render(chart, opts); err == nil {
+				t.Error("expected an error")
+			}
+		})
+	}
+}
+
 func TestRenderRejectsIncompatibleKubeVersion(t *testing.T) {
 	chart := writeChart(t, `">=1.40.0"`)
 	_, err := Render(chart, RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: "1.35.6"})

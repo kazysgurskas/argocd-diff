@@ -14,5 +14,5 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: "registry.example.com/webapp:1.1.0"
+          image: "registry.example.com/webapp:1.1.1"
           args: ["migrate"]
