@@ -94,7 +94,10 @@ func (h *HelmSource) ValuesYAML() (string, error) {
 
 // DirectorySource holds the directory settings of a source.
 type DirectorySource struct {
-	Recurse bool `yaml:"recurse,omitempty"`
+	Recurse                bool   `yaml:"recurse,omitempty"`
+	Include                string `yaml:"include,omitempty"`
+	Exclude                string `yaml:"exclude,omitempty"`
+	DisableExtensionFilter bool   `yaml:"disableExtensionFilter,omitempty"`
 }
 
 // KustomizeSource holds the Kustomize settings of a source, which are

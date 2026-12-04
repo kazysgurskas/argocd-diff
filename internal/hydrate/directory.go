@@ -1,65 +1,213 @@
 package hydrate
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/gobwas/glob"
+	"gopkg.in/yaml.v3"
 
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
-// renderDirectory joins the .yaml files under source.Path, relative to
-// opts.Root, into one stream, each file as its own document, in path order.
-// Subdirectories count only when the source's directory block asks to
-// recurse.
-func renderDirectory(source *application.Source, opts Options) (string, error) {
+// skipRenderingMarker in a file keeps ArgoCD from reading it as manifests.
+const skipRenderingMarker = "+argocd:skip-file-rendering"
+
+// manifestFile matches the names of the files ArgoCD reads from a
+// directory source, unless its extension filter is disabled.
+var manifestFile = regexp.MustCompile(`^.*\.(yaml|yml|json|jsonnet)$`)
+
+// renderDirectory joins the manifests of the files under source.Path,
+// relative to opts.Root, into one stream, each document on its own, in path
+// order. It picks the files as ArgoCD does:
+//
+//   - only .yaml, .yml, .json and .jsonnet files, unless the directory
+//     block sets disableExtensionFilter;
+//   - in subdirectories only when the directory block sets recurse;
+//   - not those that its exclude pattern matches, and only those that its
+//     include pattern matches, both matched against the path below
+//     source.Path, where * also matches a slash and {a,b} means a or b;
+//   - not those that hold the +argocd:skip-file-rendering marker.
+//
+// A symbolic link is followed when its target is inside opts.Root, and
+// fails the render otherwise. A JSON file must hold one object. A YAML file
+// that does not parse is left out, unless it looks like a manifest, which
+// fails the render. Jsonnet files are not evaluated: they are left out, and
+// skipped is the reason that names them.
+func renderDirectory(source *application.Source, opts Options) (stream, skipped string, err error) {
 	root := filepath.Join(opts.Root, source.Path)
 	info, err := os.Stat(root)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("%s is not a directory", root)
+		return "", "", fmt.Errorf("%s is not a directory", root)
 	}
-	recurse := source.Directory != nil && source.Directory.Recurse
+	settings := application.DirectorySource{}
+	if source.Directory != nil {
+		settings = *source.Directory
+	}
+	repoRoot, err := realPath(opts.Root)
+	if err != nil {
+		return "", "", err
+	}
 
-	var paths []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	var documents, jsonnet []string
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			if path != root && !recurse {
+		if entry.IsDir() {
+			if path != root && !settings.Recurse {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".yaml") {
-			paths = append(paths, path)
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return "", fmt.Errorf("walk %s: %w", root, err)
-	}
-	sort.Strings(paths)
-	slog.Info("rendering directory", "path", root, "files", len(paths), "recurse", recurse)
-
-	documents := make([]string, 0, len(paths))
-	for _, path := range paths {
+		rel = filepath.ToSlash(rel)
+		if !settings.DisableExtensionFilter && !manifestFile.MatchString(entry.Name()) {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			target, err := realPath(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				slog.Warn("skipping symbolic link whose target is missing", "path", path)
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !isWithin(target, repoRoot) {
+				return fmt.Errorf("symbolic link %s points outside the repository, to %s", rel, target)
+			}
+			if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
+				slog.Warn("skipping symbolic link to something other than a file", "path", path)
+				return nil
+			}
+		}
+		if settings.Exclude != "" && matchesGlob(settings.Exclude, rel) {
+			return nil
+		}
+		if settings.Include != "" && !matchesGlob(settings.Include, rel) {
+			return nil
+		}
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return "", err
+			return err
+		}
+		if bytes.Contains(content, []byte(skipRenderingMarker)) {
+			return nil
+		}
+		switch {
+		case strings.HasSuffix(entry.Name(), ".jsonnet"):
+			jsonnet = append(jsonnet, rel)
+			return nil
+		case strings.HasSuffix(entry.Name(), ".json"):
+			if err := checkJSONObject(content); err != nil {
+				return fmt.Errorf("%s: %w", rel, err)
+			}
+		default:
+			if err := checkYAML(content); err != nil {
+				if looksLikeManifest(content) {
+					return fmt.Errorf("%s: %w", rel, err)
+				}
+				slog.Info("skipping a YAML file that is not a manifest", "path", path)
+				return nil
+			}
 		}
 		doc := strings.TrimSpace(string(content))
 		if !strings.HasPrefix(doc, "---") {
 			doc = "---\n" + doc
 		}
 		documents = append(documents, doc)
+		return nil
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("read directory %s: %w", root, err)
 	}
-	return strings.Join(documents, "\n"), nil
+	slog.Info("rendering directory", "path", root, "files", len(documents), "recurse", settings.Recurse)
+	if len(jsonnet) > 0 {
+		slices.Sort(jsonnet)
+		skipped = "its Jsonnet files are not rendered: " + strings.Join(jsonnet, ", ")
+	}
+	return strings.Join(documents, "\n"), skipped, nil
+}
+
+// realPath is the absolute path of path with every symbolic link resolved.
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// isWithin reports whether path is dir or below it. Both are clean
+// absolute paths.
+func isWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// matchesGlob reports whether pattern matches path as ArgoCD matches a
+// directory source's include and exclude patterns. A pattern that does not
+// compile matches nothing, as in ArgoCD.
+func matchesGlob(pattern, path string) bool {
+	compiled, err := glob.Compile(pattern)
+	if err != nil {
+		slog.Warn("ignoring a directory pattern that does not compile", "pattern", pattern, "error", err)
+		return false
+	}
+	return compiled.Match(path)
+}
+
+// checkJSONObject returns an error unless content holds one JSON object,
+// which is all ArgoCD reads from a .json file.
+func checkJSONObject(content []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil {
+		return fmt.Errorf("parse JSON: %w", err)
+	}
+	if decoder.More() {
+		return errors.New("a JSON file may hold only one object")
+	}
+	return nil
+}
+
+// checkYAML returns an error when content does not parse as a stream of
+// YAML documents.
+func checkYAML(content []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	for {
+		var document any
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("parse YAML: %w", err)
+		}
+	}
+}
+
+// looksLikeManifest reports whether content looks like a Kubernetes
+// manifest, as ArgoCD tells a broken manifest from some other YAML file.
+func looksLikeManifest(content []byte) bool {
+	return bytes.Contains(content, []byte("apiVersion:")) &&
+		bytes.Contains(content, []byte("kind:")) &&
+		bytes.Contains(content, []byte("metadata:"))
 }

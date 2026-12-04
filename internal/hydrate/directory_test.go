@@ -30,11 +30,11 @@ func TestRenderDirectory(t *testing.T) {
 		"a.yaml":         "---\nkind: A\n",
 		"notes.txt":      "kind: Ignored\n",
 		"sub/c.yaml":     "kind: C\n",
-		"sub/deep/d.yml": "kind: Ignored\n",
+		"sub/deep/d.yml": "kind: D\n",
 	})
 	source := &application.Source{Path: root, Directory: &application.DirectorySource{}}
 
-	flat, err := renderDirectory(source, Options{})
+	flat, _, err := renderDirectory(source, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,15 +43,147 @@ func TestRenderDirectory(t *testing.T) {
 	}
 
 	source.Directory.Recurse = true
-	deep, err := renderDirectory(source, Options{})
+	deep, _, err := renderDirectory(source, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "---\nkind: A\n---\nkind: B\n---\nkind: C"; deep != want {
+	if want := "---\nkind: A\n---\nkind: B\n---\nkind: C\n---\nkind: D"; deep != want {
 		t.Errorf("with recurse:\n%q\nwant\n%q", deep, want)
 	}
 	if strings.Contains(deep, "Ignored") {
-		t.Error("a non-.yaml file was included")
+		t.Error("a file that is not .yaml, .yml or .json was included")
+	}
+}
+
+// TestRenderDirectoryPicksFilesAsArgoCD pins which files of a directory
+// source are read, as ArgoCD picks them: JSON files as well as YAML ones,
+// the exclude pattern before the include pattern, both matched against the
+// path below the source with * matching a slash and {a,b} alternatives, no
+// file with the skip marker, any extension when the extension filter is
+// off, and a YAML file that does not parse only when it is not a manifest.
+func TestRenderDirectoryPicksFilesAsArgoCD(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"app/a.yaml":           "kind: A\n",
+		"app/b.json":           `{"kind": "B"}`,
+		"app/sub/c.yml":        "kind: C\n",
+		"app/sub/skip.yaml":    "# +argocd:skip-file-rendering\nkind: Skipped\n",
+		"app/values.yaml":      "{{ not yaml\n",
+		"app/notes.txt":        "kind: Text\n",
+		"app/test/fixture.yml": "kind: Fixture\n",
+	})
+	tests := []struct {
+		name      string
+		directory application.DirectorySource
+		want      []string
+	}{
+		{name: "defaults", directory: application.DirectorySource{Recurse: true}, want: []string{"A", "B", "C", "Fixture"}},
+		{name: "exclude", directory: application.DirectorySource{Recurse: true, Exclude: "test/*"}, want: []string{"A", "B", "C"}},
+		{name: "include", directory: application.DirectorySource{Recurse: true, Include: "*.yml"}, want: []string{"C", "Fixture"}},
+		{name: "include alternatives", directory: application.DirectorySource{Recurse: true, Include: "{a.yaml,*.json}"}, want: []string{"A", "B"}},
+		{name: "exclude wins", directory: application.DirectorySource{Recurse: true, Include: "*.yml", Exclude: "test/*"}, want: []string{"C"}},
+		{name: "a pattern that does not compile", directory: application.DirectorySource{Recurse: true, Include: "[a"}, want: nil},
+		{name: "no extension filter", directory: application.DirectorySource{DisableExtensionFilter: true, Include: "*.txt"}, want: []string{"Text"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			directory := tt.directory
+			source := &application.Source{Path: "app", Directory: &directory}
+			stream, skipped, err := renderDirectory(source, Options{Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if skipped != "" {
+				t.Errorf("skipped = %q, want nothing", skipped)
+			}
+			var kinds []string
+			for _, line := range strings.Split(stream, "\n") {
+				if kind, ok := strings.CutPrefix(line, "kind: "); ok {
+					kinds = append(kinds, kind)
+				}
+				if kind, ok := strings.CutPrefix(line, `{"kind": "`); ok {
+					kinds = append(kinds, strings.TrimSuffix(kind, `"}`))
+				}
+			}
+			if !slices.Equal(kinds, tt.want) {
+				t.Errorf("kinds = %v, want %v, from:\n%s", kinds, tt.want, stream)
+			}
+		})
+	}
+}
+
+// TestRenderDirectoryRefusesBadFiles pins what fails a directory source:
+// a JSON file with more than one object, and a manifest that does not
+// parse.
+func TestRenderDirectoryRefusesBadFiles(t *testing.T) {
+	for name, content := range map[string]string{
+		"two.json":    `{"kind": "A"} {"kind": "B"}`,
+		"broken.json": `{"kind": `,
+		"broken.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: [\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"app/" + name: content})
+			source := &application.Source{Path: "app", Directory: &application.DirectorySource{}}
+			if _, _, err := renderDirectory(source, Options{Root: root}); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("want an error naming %s, got %v", name, err)
+			}
+		})
+	}
+}
+
+// TestRenderDirectoryLeavesOutJsonnet pins that Jsonnet files, which are
+// not evaluated here, are left out and named in the reason, while the
+// other files still render.
+func TestRenderDirectoryLeavesOutJsonnet(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"app/a.yaml":          "kind: A\n",
+		"app/main.jsonnet":    "{}",
+		"app/lib/x.jsonnet":   "{}",
+		"app/lib/x.libsonnet": "{}",
+	})
+	source := &application.Source{Path: "app", Directory: &application.DirectorySource{Recurse: true}}
+	stream, skipped, err := renderDirectory(source, Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stream != "---\nkind: A" {
+		t.Errorf("stream = %q, want the YAML file only", stream)
+	}
+	if want := "its Jsonnet files are not rendered: lib/x.jsonnet, main.jsonnet"; skipped != want {
+		t.Errorf("skipped = %q, want %q", skipped, want)
+	}
+}
+
+// TestRenderDirectoryFollowsSymbolicLinksInsideTheRepository pins that a
+// symbolic link to a file in the checkout is read, one whose target is
+// outside it fails the render, and one whose target is missing is left
+// out.
+func TestRenderDirectoryFollowsSymbolicLinksInsideTheRepository(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	writeTree(t, root, map[string]string{"app/a.yaml": "kind: A\n", "shared/b.yaml": "kind: B\n"})
+	writeTree(t, outside, map[string]string{"secret.yaml": "kind: Secret\n"})
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(root, "app", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(filepath.Join(root, "shared", "b.yaml"), "b.yaml")
+	link(filepath.Join(root, "missing.yaml"), "missing.yaml")
+	source := &application.Source{Path: "app", Directory: &application.DirectorySource{}}
+	stream, _, err := renderDirectory(source, Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stream != "---\nkind: A\n---\nkind: B" {
+		t.Errorf("stream = %q, want the file and the linked file", stream)
+	}
+
+	link(filepath.Join(outside, "secret.yaml"), "secret.yaml")
+	if _, _, err := renderDirectory(source, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+		t.Errorf("want a refusal of the link that leaves the repository, got %v", err)
 	}
 }
 
@@ -59,11 +191,11 @@ func TestRenderDirectoryRejectsFile(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"a.yaml": "kind: A\n"})
 	source := &application.Source{Path: filepath.Join(root, "a.yaml"), Directory: &application.DirectorySource{}}
-	if _, err := renderDirectory(source, Options{}); err == nil || !strings.Contains(err.Error(), "not a directory") {
+	if _, _, err := renderDirectory(source, Options{}); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Errorf("want a 'not a directory' error, got %v", err)
 	}
 	source.Path = filepath.Join(root, "missing")
-	if _, err := renderDirectory(source, Options{}); err == nil {
+	if _, _, err := renderDirectory(source, Options{}); err == nil {
 		t.Error("want an error for a missing directory")
 	}
 }
@@ -207,14 +339,14 @@ func TestRenderDirectoryResolvesAgainstRoot(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/a.yaml": "kind: A\n"})
 	source := &application.Source{Path: "apps/web", Directory: &application.DirectorySource{}}
-	out, err := renderDirectory(source, Options{Root: root})
+	out, _, err := renderDirectory(source, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out != "---\nkind: A" {
 		t.Errorf("got %q", out)
 	}
-	if _, err := renderDirectory(source, Options{}); err == nil {
+	if _, _, err := renderDirectory(source, Options{}); err == nil {
 		t.Error("with no Root the path is relative to the working directory, where apps/web does not exist")
 	}
 }
@@ -244,5 +376,30 @@ func TestRenderKeepsTheLastCopyOfARepeatedObject(t *testing.T) {
 	want := []RepeatedResource{{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 2}}
 	if !slices.Equal(rendered.Repeated, want) {
 		t.Errorf("repeated = %+v, want %+v", rendered.Repeated, want)
+	}
+}
+
+// TestRenderReportsJsonnetAndRendersTheRest pins that a directory source
+// with Jsonnet files is both rendered, from its other files, and reported
+// as skipped, with the files named.
+func TestRenderReportsJsonnetAndRendersTheRest(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"apps/web/config.yaml":  "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config\n",
+		"apps/web/main.jsonnet": "{}",
+	})
+	var app application.Application
+	app.Metadata.Name = "web"
+	app.Spec.Source = &application.Source{RepoURL: "https://github.com/example/gitops", Path: "apps/web"}
+	rendered, err := Render(app, Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rendered.Manifests) != 1 || rendered.Manifests[0].Name != "config" {
+		t.Errorf("manifests = %+v, want the ConfigMap", rendered.Manifests)
+	}
+	want := []SkippedSource{{Application: "web", Source: "https://github.com/example/gitops path apps/web", Reason: "its Jsonnet files are not rendered: main.jsonnet"}}
+	if !slices.Equal(rendered.Skipped, want) {
+		t.Errorf("skipped = %+v, want %+v", rendered.Skipped, want)
 	}
 }

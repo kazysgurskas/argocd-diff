@@ -42,7 +42,11 @@ them, and produces:
   and `fileParameters`, applied in the order ArgoCD passes them to `helm
   template`. Build environment variables such as `$ARGOCD_APP_NAME` in
   parameters aren't substituted.
-- Directories of plain manifests
+- Directories of plain manifests: `.yaml`, `.yml` and `.json` files, picked
+  as ArgoCD picks them, with the `recurse`, `include`, `exclude` and
+  `disableExtensionFilter` settings and the `+argocd:skip-file-rendering`
+  marker. Jsonnet files aren't evaluated; they're listed as not rendered.
+  A symbolic link is followed only to a file inside the checkout.
 - Kustomizations, built with the kustomize library, with the `kustomize:`
   settings ArgoCD applies: `namePrefix`, `nameSuffix`, `namespace`,
   `images`, `commonLabels`, `commonAnnotations`, `replicas`, `patches` and
