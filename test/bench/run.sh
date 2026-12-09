@@ -26,7 +26,7 @@
 #   GIT_PORT     port the git server is published on (default: 8080)
 #   ADP_VERSION  argocd-diff-preview release (default: v0.2.18)
 #   ARGOCD_CHART argo-cd Helm chart version for both cluster-based tools
-#                (default: 10.20.4, Argo CD v3.6.4)
+#                (default: 10.20.4, ArgoCD v3.6.4)
 #   TIMEOUT      seconds the cluster-based tools may take to render or sync
 #                (default: 3600)
 set -euo pipefail
@@ -51,8 +51,8 @@ TIMEOUT=${TIMEOUT:-3600}
 tools=$BENCH_DIR/tools
 results=$BENCH_DIR/results
 mkdir -p "$tools" "$results"
-# Every cluster's credentials go to a file of their own, so the user's
-# kubeconfig is never changed.
+# The credentials of the clusters are written to a separate file, so the
+# user's kubeconfig is never changed.
 export KUBECONFIG=$BENCH_DIR/kubeconfig
 port_forward=""
 trap cleanup EXIT
@@ -66,9 +66,9 @@ repo_url() {
   echo "http://$GIT_HOST:$GIT_PORT/apps-$1/repo.git"
 }
 
-# measure runs hyperfine, exporting the result as <name>.json in results/
-# and the output of the commands as <name>.log. When a run fails, it writes
-# <name>.failed instead and carries on.
+# measure runs hyperfine. It writes the result to <name>.json in results/
+# and the output of the commands to <name>.log. When a run fails, it writes
+# <name>.failed instead and continues.
 measure() {
   local name=$1
   shift
@@ -105,10 +105,10 @@ build_tools() {
 }
 
 # start_git_server serves BENCH_DIR from a container, on GIT_PORT of the
-# Docker host. It runs there rather than on this machine so that the clusters
-# reach it as they would a Git host, without a process started on this
-# machine for every request. It runs as the owner of the repositories, which
-# git requires.
+# Docker host. It runs in a container and not on this machine, so that the
+# clusters reach it like a real Git host and no process is started on this
+# machine for every request. It runs as the owner of the repositories,
+# because git requires that.
 start_git_server() {
   log "serving $BENCH_DIR on port $GIT_PORT"
   docker rm -f argocd-diff-bench-gitserver >/dev/null 2>&1 || true
@@ -116,9 +116,9 @@ start_git_server() {
     -v "$BENCH_DIR:/repos:ro" argocd-diff-bench-gitserver -listen :8080 -root /repos >/dev/null
 }
 
-# cleanup stops the git server and the port-forward to Argo CD and deletes
-# the clusters, when the script ends for any reason, so that a failed run
-# leaves nothing behind for the next one to compete with.
+# cleanup runs when the script ends for any reason. It stops the git server
+# and the port-forward to ArgoCD and deletes the clusters, so that a failed
+# run leaves nothing running that would slow down the next run.
 cleanup() {
   if [ -n "$port_forward" ]; then
     kill "$port_forward" 2>/dev/null || true
@@ -128,8 +128,8 @@ cleanup() {
   kind delete cluster --name argo-diff >/dev/null 2>&1 || true
 }
 
-# generate_fixtures writes a repository for each size, unless one was
-# written for that size by the same fixture.sh with the same URL.
+# generate_fixtures writes a repository for each size. It skips a size that
+# already has a repository written by the same fixture.sh with the same URL.
 generate_fixtures() {
   local size dir stamp
   for size in "${sizes[@]}"; do
@@ -145,8 +145,8 @@ generate_fixtures() {
   done
 }
 
-# argocd_diff times argocd-diff on this machine, once with every cache empty
-# and once with the charts it pulled kept from the run before.
+# argocd_diff times argocd-diff on this machine: once with every cache
+# empty, and once with the charts cached by the previous run.
 argocd_diff() {
   local size bin=$repo_root/bin/argocd-diff
   for size in "${sizes[@]}"; do
@@ -162,8 +162,8 @@ argocd_diff() {
 }
 
 # argocd_diff_docker times the argocd-diff image in the Docker VM, with the
-# charts kept between runs, so that it shares the CPUs and memory the
-# cluster-based tools get.
+# charts cached between runs. In the VM it has the same CPUs and memory as
+# the cluster-based tools.
 argocd_diff_docker() {
   log "building the argocd-diff image"
   (cd "$repo_root" && make docker VERSION=bench >/dev/null)
@@ -183,8 +183,9 @@ adp() {
     "--argocd-chart-version $ARGOCD_CHART --cluster kind --timeout $TIMEOUT --output-folder adp-output $* 2>&1"
 }
 
-# adp_ephemeral times argocd-diff-preview as its documentation runs it: it
-# creates a kind cluster, installs Argo CD, renders and deletes the cluster.
+# adp_ephemeral times argocd-diff-preview the way its documentation runs it:
+# it creates a kind cluster, installs ArgoCD, renders, and deletes the
+# cluster.
 adp_ephemeral() {
   local size
   for size in "${sizes[@]}"; do
@@ -195,10 +196,10 @@ adp_ephemeral() {
   done
 }
 
-# adp_reused times argocd-diff-preview against a cluster with Argo CD
-# already installed, with each of the render methods that need no argocd
-# CLI. Before each run both branches get a new commit, so that Argo CD
-# can't answer from the manifests it cached for the commit before.
+# adp_reused times argocd-diff-preview against a cluster that already has
+# ArgoCD installed, with each render method that doesn't need the argocd
+# CLI. Before each run, both branches get a new commit, so that ArgoCD can't
+# reuse the manifests that it cached for the previous commit.
 adp_reused() {
   log "creating a cluster with Argo CD for argocd-diff-preview"
   kind delete cluster --name argocd-diff-preview
@@ -215,11 +216,11 @@ adp_reused() {
   kind delete cluster --name argocd-diff-preview
 }
 
-# argo_diff times the argocd CLI calls argo-diff makes for a pull request,
-# against an Argo CD where the base branch's Applications are synced. Each
-# size gets a cluster of its own, so that the resources synced for one don't
-# load the next. Before each run the change branch gets a new commit, as a
-# pull request's head does on every push.
+# argo_diff times the argocd CLI calls that argo-diff makes for a pull
+# request, against an ArgoCD that has the Applications of the base branch
+# synced. Each size gets its own cluster, so that the resources synced for
+# one size don't add load for the next. Before each run, the change branch
+# gets a new commit, like the head of a pull request on every push.
 argo_diff() {
   local size
   for size in "${sizes[@]}"; do
@@ -233,7 +234,8 @@ argo_diff() {
     # shellcheck disable=SC2086
     argocd app wait $apps --sync --operation --timeout "$TIMEOUT" >/dev/null
     log "argo-diff, $size Applications"
-    # One run outside the timing, whose diffs are kept to check.
+    # One more run that isn't timed. Its diffs are saved so that they can be
+    # checked.
     "$bench/new-commits.sh" "$BENCH_DIR/apps-$size/repo.git" change
     "$bench/argo-diff-loop.sh" "$(repo_url "$size")" change >"$BENCH_DIR/apps-$size/argo-diff.txt"
     measure "argo-diff-$size" --runs "$SLOW_RUNS" \
@@ -243,8 +245,8 @@ argo_diff() {
   done
 }
 
-# start_argocd creates the kind cluster argo-diff, installs Argo CD in it,
-# forwards localhost:18080 to its server and logs the argocd CLI in.
+# start_argocd creates the kind cluster argo-diff, installs ArgoCD in it,
+# forwards localhost:18080 to its server and logs in the argocd CLI.
 start_argocd() {
   log "creating a cluster with Argo CD for argo-diff"
   kind delete cluster --name argo-diff
@@ -269,10 +271,10 @@ trap 'exit 130' INT TERM
   kind delete cluster --name argo-diff
 }
 
-# summarize writes results/results.md: the median wall time of every
-# measurement by size, with the fastest and slowest run, and the peak memory
-# of argocd-diff. It covers every size in results/, from this run and the
-# ones before it.
+# summarize writes results/results.md. For every measurement and size, it
+# has the median wall time with the fastest and the slowest run. It also has
+# the peak memory of argocd-diff. It covers every size in results/, from
+# this run and from earlier runs.
 summarize() {
   local out=$results/results.md row name size measured=()
   while read -r size; do

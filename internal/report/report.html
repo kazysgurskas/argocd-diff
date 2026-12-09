@@ -262,7 +262,7 @@ function nameOf(f) { return res(f).name || f.path.split('/').pop().replace(/\.ya
 function where(g) { return [g.project, g.cluster].filter(Boolean).join(' · '); }
 function distinct(pick) { return new Set(files.map(pick).filter(Boolean)); }
 
-/* Applications, in file order, and the files that carry the same change. */
+/* Applications, in file order, and the files that have the same change. */
 const groups = [];
 const sameAs = new Map();
 (function () {
@@ -454,7 +454,7 @@ function ensureBody(card) {
   card.querySelector('.file-b').replaceChildren(frag);
   card.dataset.rendered = key;
 }
-/* A file that exists on one side only has nothing to put beside it. */
+/* A file that exists on only one side has nothing to show beside it. */
 function renderLines(lines, whole) { return state.view === 'split' && !whole ? renderSplit(lines) : renderUnified(lines); }
 function renderBody(f, i) {
   const out = [];
@@ -481,7 +481,7 @@ function fullHunk(f) {
   }
   return {lines: lines};
 }
-/* The unchanged lines between hunks: one quiet row that opens in place. */
+/* The unchanged lines between hunks are shown as one subdued row that expands in place. */
 function gap(f, bStart, bEnd, hStart, range) {
   const n = bEnd - bStart + 1;
   if (n <= 0) return null;
@@ -581,7 +581,7 @@ function clearFilters() {
 function goTo(i) {
   const card = $('file-' + i);
   card.classList.remove('collapsed'); ensureBody(card);
-  /* Draw the cards just above first, as the observer would after the jump, so the page does not shift under it. */
+  /* Draw the cards just above first. Otherwise the observer would draw them after the jump, and the page would shift. */
   for (let above = i - 1, room = 600; above >= 0 && room > 0; above--) {
     const c = $('file-' + above);
     if (!c.classList.contains('collapsed')) ensureBody(c);

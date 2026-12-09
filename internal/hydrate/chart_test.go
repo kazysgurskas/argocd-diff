@@ -34,10 +34,10 @@ data:
 `,
 }
 
-// TestRenderChartFromPath pins that a path source holding a Chart.yaml is
+// TestRenderChartFromPath checks that a path source with a Chart.yaml is
 // templated as a Helm chart, with the release name and namespace from the
-// Application, and valueFiles resolved against the chart's path or, under
-// $values/, against the checkout.
+// Application. Its valueFiles are resolved against the chart's path, or
+// against the checkout when they start with $values/.
 func TestRenderChartFromPath(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -71,7 +71,7 @@ func TestRenderChartFromPath(t *testing.T) {
 	}
 }
 
-// TestRenderChartHooksAndSkips pins that a chart's hooks are rendered as
+// TestRenderChartHooksAndSkips checks that a chart's hooks are rendered as
 // manifests of their own, and that helm.skipCrds and helm.skipTests leave
 // out its CRDs and test hooks, as in ArgoCD.
 func TestRenderChartHooksAndSkips(t *testing.T) {
@@ -114,11 +114,11 @@ func TestRenderChartHooksAndSkips(t *testing.T) {
 	}
 }
 
-// TestRenderChartAppliesHelmSettings pins that the inline values, the
-// parameters and the file parameters of a source reach the chart over its
-// value files, as ArgoCD passes them. A comma in a parameter is part of
-// the value, and a file parameter is placed like a value file, here
-// through the values ref.
+// TestRenderChartAppliesHelmSettings checks that the inline values, the
+// parameters and the file parameters of a source take precedence over its
+// value files, as in ArgoCD. A comma in a parameter is part of the value.
+// A file parameter is resolved like a value file, in this test through
+// the values ref.
 func TestRenderChartAppliesHelmSettings(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -168,7 +168,7 @@ data:
 	}
 }
 
-// TestRenderChartVersions pins that a chart is rendered for the cluster's
+// TestRenderChartVersions checks that a chart is rendered for the cluster's
 // Kubernetes and API versions from Options, and that a source's
 // helm.kubeVersion and helm.apiVersions replace them, as in ArgoCD.
 func TestRenderChartVersions(t *testing.T) {
@@ -220,8 +220,9 @@ data:
 	}
 }
 
-// TestRenderResolvesAnyRefName pins that $<ref>/ works for every ref name,
-// not only values, and that the path after it is relative to the checkout.
+// TestRenderResolvesAnyRefName checks that $<ref>/ works for every ref
+// name, not only values, and that the path after it is relative to the
+// checkout.
 func TestRenderResolvesAnyRefName(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -242,9 +243,9 @@ func TestRenderResolvesAnyRefName(t *testing.T) {
 	}
 }
 
-// TestRenderRefusesUnknownRef pins that a valueFiles entry naming a ref no
-// source sets fails, naming the refs there are, and is skipped only when
-// asked.
+// TestRenderRefusesUnknownRef checks that a valueFiles entry with a ref
+// that no source sets fails with an error that lists the existing refs,
+// and that it is skipped only with SkipUnrenderable.
 func TestRenderRefusesUnknownRef(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -270,9 +271,9 @@ func TestRenderRefusesUnknownRef(t *testing.T) {
 	}
 }
 
-// TestRenderRefusesDuplicateRef pins that two sources with one ref fail
-// the application, as in ArgoCD, and that SkipUnrenderable skips the
-// application rather than guessing which source $<ref> means.
+// TestRenderRefusesDuplicateRef checks that two sources with the same ref
+// fail the application, as in ArgoCD, and that SkipUnrenderable skips the
+// application instead of guessing which source $<ref> means.
 func TestRenderRefusesDuplicateRef(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/a.yaml": "kind: ConfigMap\nmetadata:\n  name: a\n"})
@@ -296,10 +297,10 @@ func TestRenderRefusesDuplicateRef(t *testing.T) {
 	}
 }
 
-// TestRenderSkipsUnrenderableSourcesWhenAsked pins that with
-// SkipUnrenderable a source ArgoCD would refuse is left out, and returned
-// with the reason, while the other sources still render, and that without
-// it the render fails.
+// TestRenderSkipsUnrenderableSourcesWhenAsked checks that with
+// SkipUnrenderable a source that ArgoCD would reject is skipped and
+// returned with the reason, while the other sources still render. Without
+// SkipUnrenderable the render fails.
 func TestRenderSkipsUnrenderableSourcesWhenAsked(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/a.yaml": "kind: ConfigMap\nmetadata:\n  name: a\n"})
@@ -325,9 +326,9 @@ func TestRenderSkipsUnrenderableSourcesWhenAsked(t *testing.T) {
 	}
 }
 
-// TestRenderMissingValuesFileAlwaysFails pins that a value file that does
-// not exist is a failure to render, named after its valueFiles entry, and
-// is not skipped by SkipUnrenderable.
+// TestRenderMissingValuesFileAlwaysFails checks that a value file that
+// does not exist is a failure to render, that the error mentions its
+// valueFiles entry, and that SkipUnrenderable does not skip it.
 func TestRenderMissingValuesFileAlwaysFails(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -345,9 +346,9 @@ func TestRenderMissingValuesFileAlwaysFails(t *testing.T) {
 	}
 }
 
-// TestRenderChartFromPathBuildsDependencies pins that a chart in the
-// checkout gets the dependencies its Chart.yaml declares before it is
-// templated, and that the checkout is left as it was.
+// TestRenderChartFromPathBuildsDependencies checks that the dependencies
+// declared in the Chart.yaml of a chart in the checkout are built before
+// the chart is templated, and that the checkout is not changed.
 func TestRenderChartFromPathBuildsDependencies(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -375,10 +376,10 @@ func TestRenderChartFromPathBuildsDependencies(t *testing.T) {
 	}
 }
 
-// TestRenderHelmSourceIsAChart pins ArgoCD's precedence the other way: a
-// source that sets helm is a Helm chart whatever its path holds, so one
-// without a Chart.yaml fails as a chart rather than being read as a
-// directory.
+// TestRenderHelmSourceIsAChart checks ArgoCD's precedence in the other
+// direction. A source that sets helm is a Helm chart whatever its path
+// contains, so a path without a Chart.yaml fails as a chart instead of
+// being read as a directory.
 func TestRenderHelmSourceIsAChart(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/configmap.yaml": "kind: ConfigMap\nmetadata:\n  name: raw\n"})
@@ -390,9 +391,9 @@ func TestRenderHelmSourceIsAChart(t *testing.T) {
 	}
 }
 
-// TestRenderRejectsSourceWithoutPath pins that a source with none of path,
-// chart and ref is refused rather than read as a chart at the root of the
-// checkout.
+// TestRenderRejectsSourceWithoutPath checks that a source with none of
+// path, chart and ref is rejected instead of being read as a chart at the
+// root of the checkout.
 func TestRenderRejectsSourceWithoutPath(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"Chart.yaml": "apiVersion: v2\nname: root\nversion: 0.1.0\n"})
@@ -404,10 +405,11 @@ func TestRenderRejectsSourceWithoutPath(t *testing.T) {
 	}
 }
 
-// TestRenderRefusesRefFromAnotherRepository pins the fix for refs that
-// name more than one repository: a $<ref>/ file lent by a source whose
-// repository is not the checkout's cannot be read from the checkout, so it
-// is refused. With the checkout's repository given, the other ref works.
+// TestRenderRefusesRefFromAnotherRepository checks the fix for ref sources
+// that use more than one repository. A $<ref>/ file from a ref source
+// whose repository is not the checkout's cannot be read from the checkout,
+// so it is rejected. When the checkout's repository is given, the other
+// ref works.
 func TestRenderRefusesRefFromAnotherRepository(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -425,8 +427,9 @@ func TestRenderRefusesRefFromAnotherRepository(t *testing.T) {
 		t.Errorf("want a refusal of the foreign ref, got %v", err)
 	}
 
-	// Told that the checkout is the shared repository, the shared ref
-	// resolves and the chart, now foreign, is skipped.
+	// When RepoURL says that the checkout is the shared repository, the
+	// shared ref resolves. The chart is then from another repository, so
+	// it is skipped.
 	rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion, RepoURL: shared})
 	manifests := rendered.Manifests
 	if err != nil || len(manifests) != 0 {
@@ -440,11 +443,11 @@ func TestRenderRefusesRefFromAnotherRepository(t *testing.T) {
 	}
 }
 
-// TestRenderReadsRefFromRefRepos pins that a $<ref>/ file lent by a source
-// from another repository is read from the checkout of that repository in
-// RefRepos, next to the value files of the checkout itself, and that a file
-// missing there always fails the render, as one missing from the checkout
-// does.
+// TestRenderReadsRefFromRefRepos checks that a $<ref>/ file from a ref
+// source in another repository is read from the checkout of that
+// repository in RefRepos, together with the value files of the checkout
+// itself. A file that is missing there always fails the render, like a
+// file that is missing from the checkout.
 func TestRenderReadsRefFromRefRepos(t *testing.T) {
 	root, releasesDir := t.TempDir(), t.TempDir()
 	writeTree(t, root, webChart)
@@ -482,11 +485,12 @@ func TestRenderReadsRefFromRefRepos(t *testing.T) {
 	}
 }
 
-// TestRenderDoesNotTakeRefRepoForCheckout pins that a ref source from a
+// TestRenderDoesNotTakeRefRepoForCheckout checks that a ref source from a
 // repository in RefRepos is not counted when the checkout's repository is
-// worked out from the ref sources. So the path source in the GitOps
-// repository still renders when that ref source is the only one, when it is
-// the values one, and when counting it would make the ref sources disagree.
+// determined from the ref sources. The path source in the GitOps
+// repository therefore still renders when that ref source is the only one,
+// when it has the ref values, and when counting it would make the ref
+// sources disagree.
 func TestRenderDoesNotTakeRefRepoForCheckout(t *testing.T) {
 	root, releasesDir := t.TempDir(), t.TempDir()
 	writeTree(t, root, webChart)
@@ -531,9 +535,10 @@ func TestRenderDoesNotTakeRefRepoForCheckout(t *testing.T) {
 	}
 }
 
-// TestRenderMatchesSSHAndHTTPSForms pins that the SSH and HTTPS URLs of
-// one repository name the same checkout: ref sources that mix them agree,
-// and an HTTPS --repo-url matches Applications written with SSH.
+// TestRenderMatchesSSHAndHTTPSForms checks that the SSH and HTTPS URLs of
+// one repository count as the same checkout. Ref sources that mix them
+// agree, and an HTTPS --repo-url matches Applications written with SSH
+// URLs.
 func TestRenderMatchesSSHAndHTTPSForms(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -559,9 +564,10 @@ func TestRenderMatchesSSHAndHTTPSForms(t *testing.T) {
 	}
 }
 
-// TestRenderNeedsRepoURLWhenRefsDisagree pins that with ref sources on
-// different repositories and none named values, a $<ref>/ file is refused
-// with a pointer to --repo-url rather than guessed.
+// TestRenderNeedsRepoURLWhenRefsDisagree checks that when the ref sources
+// use different repositories and none has the ref values, a $<ref>/ file
+// is rejected with an error that points to --repo-url, instead of being
+// guessed.
 func TestRenderNeedsRepoURLWhenRefsDisagree(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -584,11 +590,11 @@ func TestRenderNeedsRepoURLWhenRefsDisagree(t *testing.T) {
 	}
 }
 
-// TestRenderNeedsRepoURLForPathWhenRefsDisagree pins that with ref
-// sources on different repositories and none named values, a path source
-// is refused with a pointer to --repo-url rather than read from the
-// checkout, is skipped only when asked, and renders once --repo-url says
-// the checkout is its repository.
+// TestRenderNeedsRepoURLForPathWhenRefsDisagree checks that when the ref
+// sources use different repositories and none has the ref values, a path
+// source is rejected with an error that points to --repo-url, instead of
+// being read from the checkout. It is skipped only with SkipUnrenderable,
+// and it renders once --repo-url says that the checkout is its repository.
 func TestRenderNeedsRepoURLForPathWhenRefsDisagree(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -631,9 +637,9 @@ func TestRenderRefusesRefWithoutFile(t *testing.T) {
 	}
 }
 
-// TestRenderIgnoresMissingValueFilesWhenAsked pins ArgoCD's
-// helm.ignoreMissingValueFiles: a missing file, from the chart or a ref, is
-// dropped instead of failing.
+// TestRenderIgnoresMissingValueFilesWhenAsked checks ArgoCD's
+// helm.ignoreMissingValueFiles: a missing file, from the chart or from a
+// ref source, is dropped instead of failing the render.
 func TestRenderIgnoresMissingValueFilesWhenAsked(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, webChart)
@@ -657,9 +663,10 @@ func TestRenderIgnoresMissingValueFilesWhenAsked(t *testing.T) {
 	}
 }
 
-// TestValueFiles pins that $<ref>/ names the checkout and any other entry
-// the chart's own directory, which for a pulled chart is the chart, and
-// that every file must exist.
+// TestValueFiles checks that a $<ref>/ entry is resolved against the
+// checkout and any other entry against the chart's own directory, which
+// for a pulled chart is the chart itself. It also checks that every file
+// must exist.
 func TestValueFiles(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -687,11 +694,11 @@ func TestValueFiles(t *testing.T) {
 	}
 }
 
-// TestValueFilesFromRefRepos pins where a $<ref>/ entry is read from when
-// RefRepos has the repository of its ref source: the directory given for
-// it, under any URL of the repository, even while nothing says which
-// repository the checkout is of. Without one, the entry is refused as
-// before.
+// TestValueFilesFromRefRepos checks where a $<ref>/ entry is read from
+// when RefRepos has the repository of its ref source. It is read from the
+// directory given for that repository, whichever URL of the repository is
+// used, even when the checkout's repository is unknown. When RefRepos does
+// not have the repository, the entry is rejected as before.
 func TestValueFilesFromRefRepos(t *testing.T) {
 	root, releasesDir := t.TempDir(), t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/values.yaml": "a: 1\n"})

@@ -22,20 +22,20 @@ type MarkdownOptions struct {
 // it zero.
 const DefaultCollapseAfter = 8
 
-// maxTableRows is how many applications the summary's table lists. It
-// keeps the summary of a change to very many applications within the
-// 65,536 characters GitHub allows in a comment.
+// maxTableRows is the largest number of applications that the summary's
+// table lists. It keeps the summary of a change to very many applications
+// within the 65,536 characters that GitHub allows in a comment.
 const maxTableRows = 300
 
-// maxWarningsListed is how many entries each list of the warning block
-// holds before it refers to the report for the rest.
+// maxWarningsListed is the largest number of entries that each list in the
+// warning block shows. For the rest, the list refers to the report.
 const maxWarningsListed = 20
 
-// WriteMarkdown writes a GitHub-flavoured Markdown summary of result to w,
-// meant for a pull request comment: a totals line and a table with one row
-// per application, project and cluster, then a warning that lists the
-// sources that were not rendered and the objects rendered more than once,
-// if there are any.
+// WriteMarkdown writes a GitHub-flavored Markdown summary of result to w,
+// for a pull request comment. The summary has a totals line and a table
+// with one row per application, project and cluster. If there are sources
+// that were not rendered or objects rendered more than once, a warning that
+// lists them follows.
 func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error {
 	if result == nil {
 		result = &diff.Result{}
@@ -89,9 +89,9 @@ func WriteMarkdown(w io.Writer, result *diff.Result, opts MarkdownOptions) error
 }
 
 // writeWarnings writes a GitHub warning block that lists the sources that
-// were not rendered and the objects rendered more than once, so that a
-// reader doesn't take what the summary leaves out for no change. It writes
-// nothing when there is neither.
+// were not rendered and the objects rendered more than once. Without it, a
+// reader could mistake what the summary doesn't show for no change. It
+// writes nothing when there are none of either.
 func writeWarnings(b *strings.Builder, result *diff.Result) {
 	if len(result.Skipped) == 0 && len(result.Repeated) == 0 {
 		return
@@ -127,8 +127,9 @@ func writeWarnings(b *strings.Builder, result *diff.Result) {
 	}
 }
 
-// writeWarningList writes lines as a list inside a warning block, the first
-// maxWarningsListed of them, then a pointer to the report for the rest.
+// writeWarningList writes lines as a list inside a warning block. It writes
+// the first maxWarningsListed lines, then one line that refers to the report
+// for the rest.
 func writeWarningList(b *strings.Builder, lines []string) {
 	for i, line := range lines {
 		if i == maxWarningsListed {

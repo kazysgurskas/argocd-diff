@@ -19,11 +19,12 @@ import (
 	"helm.sh/helm/v4/pkg/registry"
 )
 
-// Charts pulls charts into a directory that keeps them between runs, as
-// Pull does, and remembers every pull it made: each chart, version range
-// included, is pulled once, however many Applications name it, so that
-// they all get the same chart. A Charts is safe for concurrent use; a pull
-// that others wait for is made once.
+// Charts pulls charts into a directory that caches them between runs, as
+// Pull does. It remembers every pull it made, so each chart is pulled only
+// once, even when its version is a range, and every Application that uses
+// the chart gets the same one. A Charts is safe for concurrent use. When
+// several callers ask for the same chart at once, it is pulled once and
+// the other callers wait for that pull.
 type Charts struct {
 	dir string
 
@@ -31,7 +32,7 @@ type Charts struct {
 	pulls map[chartRef]*chartPull
 }
 
-// chartRef names a chart as an Application does.
+// chartRef identifies a chart the way an Application does.
 type chartRef struct {
 	repoURL, name, version string
 }
@@ -43,14 +44,14 @@ type chartPull struct {
 	err  error
 }
 
-// NewCharts returns a Charts that keeps charts in dir.
+// NewCharts returns a Charts that stores charts in dir.
 func NewCharts(dir string) *Charts {
 	return &Charts{dir: dir, pulls: map[chartRef]*chartPull{}}
 }
 
-// Pull returns the directory of chart name at version from repoURL, from
-// the pull this Charts already made of it or from a new one, which Pull
-// describes.
+// Pull returns the directory of chart name at version from repoURL. It
+// reuses the pull that this Charts already made of the chart. Otherwise it
+// makes a new pull, as the Pull function describes.
 func (c *Charts) Pull(repoURL, name, version string) (string, error) {
 	ref := chartRef{repoURL: repoURL, name: name, version: version}
 	c.mu.Lock()
@@ -64,16 +65,18 @@ func (c *Charts) Pull(repoURL, name, version string) (string, error) {
 	return p.path, p.err
 }
 
-// Pull returns the directory of chart name at version from repoURL, kept
-// in chartsDir/<repository>/<name>/<version>, where repositoryDir names
-// the repository. repoURL is an HTTP(S) chart repository or an OCI registry
-// path, with or without the oci:// scheme.
+// Pull returns the directory of chart name at version from repoURL. The
+// chart is stored in chartsDir/<repository>/<name>/<version>, where
+// <repository> is the directory that repositoryDir returns. repoURL is an
+// HTTP(S) chart repository or an OCI registry path, with or without the
+// oci:// scheme.
 //
-// A chart at an exact version that is already kept is not downloaded
-// again. A version range, or no version, which means the latest, is
-// resolved on every call, as ArgoCD resolves it, and the chart is kept
-// under the version it resolves to. Pulls of one chart may run at the
-// same time, in this process or in others: the first to finish keeps it.
+// A chart at an exact version that is already stored is not downloaded
+// again. A version range, or no version, which means the latest version,
+// is resolved on every call, as in ArgoCD, and the chart is stored under
+// the version it resolves to. Pulls of the same chart may run at the same
+// time, in this process or in other processes. The first pull to finish
+// stores its chart.
 func Pull(chartsDir, repoURL, name, version string) (string, error) {
 	repository, err := repositoryDir(repoURL)
 	if err != nil {
@@ -110,8 +113,9 @@ func Pull(chartsDir, repoURL, name, version string) (string, error) {
 	}
 
 	settings := cli.New()
-	// Helm keeps every chart it downloads in a content cache. Charts pulled
-	// here are kept in chartsDir instead, so the cache is scratch.
+	// Helm stores every chart it downloads in a content cache. Charts pulled
+	// here are stored in chartsDir instead, so the content cache is put in
+	// the scratch directory and deleted with it.
 	settings.ContentCache = filepath.Join(untarDir, "content")
 	registryClient, err := newRegistryClient(settings)
 	if err != nil {
@@ -160,11 +164,11 @@ func Pull(chartsDir, repoURL, name, version string) (string, error) {
 	return path, nil
 }
 
-// repositoryDir is the directory, relative to the charts directory, that
-// charts from repoURL are kept in: the scheme, oci for a registry, then the
-// host and the path, so that no two repositories share it. A colon before
-// a port becomes an underscore. A repository whose path would leave that
-// directory is refused.
+// repositoryDir is the directory, relative to the charts directory, where
+// charts from repoURL are stored. It is made of the scheme, which is oci
+// for a registry, then the host and the path, so that no two repositories
+// share a directory. A colon before a port becomes an underscore. A
+// repository whose path would leave that directory is rejected.
 func repositoryDir(repoURL string) (string, error) {
 	scheme, rest := "oci", strings.TrimPrefix(repoURL, "oci://")
 	if !isOCI(repoURL) {
@@ -187,20 +191,20 @@ func repositoryDir(repoURL string) (string, error) {
 	return filepath.Join(elements...), nil
 }
 
-// isPathElement reports whether s can name one directory: it is neither
-// empty, . nor .., and holds no path separator.
+// isPathElement reports whether s can be the name of a single directory:
+// it is not empty, not . or .., and contains no path separator.
 func isPathElement(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
-// isExactVersion reports whether version names one chart version, X.Y.Z
-// with an optional leading v, rather than a range or the latest.
+// isExactVersion reports whether version is a single chart version, X.Y.Z
+// with an optional leading v, rather than a range or the latest version.
 func isExactVersion(version string) bool {
 	_, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
 	return err == nil
 }
 
-// isOCI reports whether repoURL names an OCI registry: an oci:// URL, or a
+// isOCI reports whether repoURL is an OCI registry: an oci:// URL, or a
 // bare host and path such as ghcr.io/org/charts, which is how ArgoCD
 // records registries.
 func isOCI(repoURL string) bool {

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// zipDir archives the contents of dir into archive, as `zip -r` would.
+// zipDir archives the contents of dir into archive, like `zip -r`.
 func zipDir(t *testing.T, dir, archive string) {
 	t.Helper()
 	out, err := os.Create(archive)

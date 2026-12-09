@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Hydrates the example's base and head checkouts and diffs them into out/diff.html.
+# Hydrates the base and head checkouts of a scenario, diffs them, and writes
+# out/<scenario>/diff.html.
 #
 #   ./test/smoke/run.sh              # the committed example
 #   ./test/smoke/run.sh fleet        # a rollout to four clusters, for the report's larger views
 #   ./test/smoke/run.sh local/mine   # your own scenario under test/smoke/local/ (gitignored)
 #
-# A scenario directory holds base/ and head/, each a checkout with an
-# applications.yaml whose source paths are relative to it. A pr-title file
-# next to them sets the pull request title in the report header.
+# A scenario directory has base/ and head/. Each one is a checkout with an
+# applications.yaml, and the source paths in that file are relative to the
+# checkout. A pr-title file next to them sets the pull request title in the
+# report header.
 set -euo pipefail
 cd "$(dirname "$0")"
 

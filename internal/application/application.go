@@ -33,9 +33,9 @@ type Application struct {
 	} `yaml:"spec"`
 }
 
-// Source is one source of an Application: a Helm chart, named by chart or
+// Source is one source of an Application. It is a Helm chart set by chart or
 // found at path, a directory of manifests, a kustomization, a plugin source,
-// or a repository that lends its files to other sources under ref.
+// or a repository that provides its files to other sources through ref.
 type Source struct {
 	RepoURL        string           `yaml:"repoURL"`
 	Chart          string           `yaml:"chart,omitempty"`
@@ -123,14 +123,15 @@ type KustomizeSource struct {
 	APIVersions               []string           `yaml:"apiVersions,omitempty"`
 }
 
-// KustomizeReplica sets the replica count of the workload named.
+// KustomizeReplica sets the replica count of the workload with the given
+// name.
 type KustomizeReplica struct {
 	Name  string `yaml:"name"`
 	Count int64  `yaml:"count"`
 }
 
-// KustomizePatch is a patch, inline or in a file at path relative to the
-// source, applied to the resources its target picks.
+// KustomizePatch is a patch applied to the resources its target picks. The
+// patch is inline or in a file at path, relative to the source.
 type KustomizePatch struct {
 	Path    string             `yaml:"path,omitempty"`
 	Patch   string             `yaml:"patch,omitempty"`
@@ -197,7 +198,7 @@ func (app *Application) Sources() []*Source {
 	return app.Spec.Sources
 }
 
-// RefSources maps $<ref> to the source lending its files under that ref, as
+// RefSources maps $<ref> to the source that has that ref, which is how
 // ArgoCD keys them for valueFiles. Two sources with the same ref are an
 // error, as in ArgoCD.
 func (app *Application) RefSources() (map[string]*Source, error) {
@@ -215,19 +216,21 @@ func (app *Application) RefSources() (map[string]*Source, error) {
 	return refs, nil
 }
 
-// ErrAmbiguousCheckout says that the Application's ref sources name
-// different repositories and none of them is values, so nothing tells
-// which repository the checkout is of.
+// ErrAmbiguousCheckout means that the Application's ref sources use
+// different repositories and none of them has the ref values, so the
+// checkout's repository can't be determined.
 var ErrAmbiguousCheckout = errors.New("the ref sources name different repositories and none of them is values, so which one the checkout is cannot be told")
 
-// CheckoutRepoURL is the repository the Application is rendered from, as
-// far as its ref sources tell. A ref source from a repository in
-// refRepoURLs is not counted, since that repository is checked out
-// somewhere else. The result is the repository the counted ref sources all
-// name. When they disagree, it is the one the source with ref values
-// names, since that is the convention for the GitOps repository itself. It
-// is empty when no ref source is counted: then nothing says. When the ref
-// sources disagree and none is values, the error is ErrAmbiguousCheckout.
+// CheckoutRepoURL is the repository the Application is rendered from,
+// according to its ref sources. A ref source from a repository in
+// refRepoURLs is not counted, because that repository is checked out
+// somewhere else. The result is the repository that all counted ref sources
+// use. When they use different repositories, it is the repository of the
+// source with the ref values, because that is the convention for the GitOps
+// repository itself. It is empty when no ref source is counted, because
+// then the repository is unknown. When the ref sources use different
+// repositories and none has the ref values, the error is
+// ErrAmbiguousCheckout.
 func (app *Application) CheckoutRepoURL(refRepoURLs []string) (string, error) {
 	url, values, conflict := "", "", false
 	for _, source := range app.Sources() {
@@ -257,7 +260,7 @@ func (app *Application) CheckoutRepoURL(refRepoURLs []string) (string, error) {
 	return "", ErrAmbiguousCheckout
 }
 
-// SameRepoURL reports whether two URLs name the same repository. It
+// SameRepoURL reports whether two URLs refer to the same repository. It
 // compares host and path only, so the HTTPS, ssh:// and git@host:path
 // forms of one repository match. Case, surrounding space, the user, the
 // port, a trailing slash and a .git suffix are ignored.
@@ -289,10 +292,10 @@ func repoURLKey(raw string) string {
 // refName matches the ref names ArgoCD accepts.
 var refName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
-// Validate refuses a source ArgoCD refuses: one that sets more than one of
-// helm, kustomize, directory and plugin, that names a chart on a source of
-// another kind, that lends a chart under ref, that sets a ref ArgoCD would
-// not accept, or that sets none of path, chart and ref.
+// Validate rejects a source that ArgoCD rejects. That is a source that sets
+// more than one of helm, kustomize, directory and plugin, that sets chart
+// on a source of another kind, that sets both chart and ref, that sets a
+// ref ArgoCD would not accept, or that sets none of path, chart and ref.
 func (s *Source) Validate() error {
 	var kinds []string
 	if s.Helm != nil {
@@ -322,21 +325,22 @@ func (s *Source) Validate() error {
 	return nil
 }
 
-// IsRef reports whether the source lends its files to other sources, which
-// name them $<ref>/<file> in valueFiles.
+// IsRef reports whether the source provides its files to other sources,
+// which refer to them as $<ref>/<file> in valueFiles.
 func (s *Source) IsRef() bool {
 	return s.Ref != ""
 }
 
-// IsRefOnly reports whether the source only lends its files and renders
-// nothing itself, having neither path nor chart.
+// IsRefOnly reports whether the source only provides its files and renders
+// nothing itself, because it has neither path nor chart.
 func (s *Source) IsRefOnly() bool {
 	return s.Ref != "" && s.Path == "" && s.Chart == ""
 }
 
-// IsChart reports whether the source names a chart in a Helm repository. A
-// chart at a path in the Git repository is told from a directory by its
-// Chart.yaml, which takes the checkout to see, so it is not reported here.
+// IsChart reports whether the source refers to a chart in a Helm
+// repository. A chart at a path in the Git repository is distinguished from
+// a directory by its Chart.yaml. Seeing that file needs the checkout, so
+// such a chart is not reported here.
 func (s *Source) IsChart() bool {
 	return s.Chart != ""
 }
@@ -352,8 +356,8 @@ func (s *Source) IsHelm() bool {
 	return s.Helm != nil
 }
 
-// ValueFiles is the source's Helm value files, in order; none when the
-// source sets no helm.
+// ValueFiles is the source's Helm value files, in order. There are none
+// when the source does not set helm.
 func (s *Source) ValueFiles() []string {
 	if s.Helm == nil {
 		return nil
@@ -370,8 +374,8 @@ func (s *Source) ReleaseName(fallback string) string {
 	return fallback
 }
 
-// String names the source by its repository and its chart and version, its
-// path, or else its ref.
+// String identifies the source by its repository and its chart and version,
+// its path, or else its ref.
 func (s *Source) String() string {
 	switch {
 	case s.Chart != "":

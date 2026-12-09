@@ -40,8 +40,8 @@ func IndexApplications(apps []application.Application) Applications {
 	return index
 }
 
-// Merge returns the union of apps and other; other wins for a name both
-// hold.
+// Merge returns the union of apps and other. When both have a name, the
+// entry from other is used.
 func (apps Applications) Merge(other Applications) Applications {
 	out := make(Applications, len(apps)+len(other))
 	for name, app := range apps {
@@ -77,7 +77,8 @@ type Resource struct {
 //
 // The manifest body is authoritative for apiVersion, kind, namespace and
 // name when it parses; the path fills in what the body lacks. apps supplies
-// the project and cluster of the Application named by the first segment.
+// the project and cluster of the Application whose name is the first
+// segment.
 func resourceFor(path, content string, apps Applications) *Resource {
 	r := &Resource{}
 	parts := strings.Split(path, "/")

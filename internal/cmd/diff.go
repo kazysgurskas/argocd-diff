@@ -30,7 +30,7 @@ type diffOptions struct {
 	renderedDir string
 	report      string
 	summary     string
-	// baseApplications and headApplications are the deprecated way to name
+	// baseApplications and headApplications are the deprecated way to set
 	// the Application files of rendered trees.
 	baseApplications string
 	headApplications string
@@ -116,12 +116,12 @@ func runDiff(cmd *cobra.Command, o *diffOptions) error {
 		if err != nil {
 			return err
 		}
-		// One key for both sides, so that a Secret value shows as changed
-		// only when it changed, and a new one for every run, so that values
+		// Both sides use one key, so that a Secret value shows as changed
+		// only when it changed. Every run gets a new key, so that values
 		// can't be compared across runs.
 		opts.RedactionKey = []byte(rand.Text())
 		// The two sides render at the same time and share opts.Charts, so a
-		// chart both name is pulled once.
+		// chart that both use is pulled once.
 		var baseApps, headApps diff.Applications
 		var baseWarnings, headWarnings renderWarnings
 		var sides errgroup.Group
@@ -202,10 +202,10 @@ func writeSummary(path string, result *diff.Result) error {
 	return nil
 }
 
-// hydrateSide renders the Applications in the file at applications, relative
-// to the checkout at root, into out, replacing whatever an earlier run left
-// there, and returns out with the index of what it rendered and its
-// warnings.
+// hydrateSide renders the Applications in the file at applications, which is
+// relative to the checkout at root, into out. It first removes whatever an
+// earlier run left in out. It returns out with the index of the
+// Applications it rendered and its warnings.
 func hydrateSide(root, out, applications string, opts hydrate.Options) (string, diff.Applications, renderWarnings, error) {
 	file := filepath.Join(root, applications)
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
@@ -227,8 +227,8 @@ type sides struct {
 	base, head bool
 }
 
-// mergeSides lists every item that base or head holds once, with the sides
-// it was found on.
+// mergeSides returns each item of base and head once, with the sides it was
+// found on.
 func mergeSides[T comparable](base, head []T) map[T]sides {
 	merged := make(map[T]sides, len(base)+len(head))
 	for _, item := range base {
@@ -244,9 +244,9 @@ func mergeSides[T comparable](base, head []T) map[T]sides {
 	return merged
 }
 
-// skippedSources merges the sources left out of base and of head into the
+// skippedSources merges the sources skipped in base and in head into the
 // list the report shows, sorted by application, source and reason. A source
-// left out of both sides for the same reason is listed once.
+// skipped on both sides for the same reason is listed once.
 func skippedSources(base, head []hydrate.SkippedSource) []diff.SkippedSource {
 	merged := mergeSides(base, head)
 	skipped := make([]diff.SkippedSource, 0, len(merged))
@@ -261,7 +261,7 @@ func skippedSources(base, head []hydrate.SkippedSource) []diff.SkippedSource {
 
 // repeatedResources merges the objects rendered more than once in base and
 // in head into the list the report shows, sorted by application and path.
-// An object repeated as often on both sides is listed once.
+// An object repeated the same number of times on both sides is listed once.
 func repeatedResources(base, head []hydrate.RepeatedResource) []diff.RepeatedResource {
 	merged := mergeSides(base, head)
 	repeated := make([]diff.RepeatedResource, 0, len(merged))
@@ -303,9 +303,10 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// prNumberFromEnv is the pull request number GitHub Actions implies:
-// GITHUB_PR_NUMBER when a workflow exports it, otherwise the number in a
-// GITHUB_REF of the form refs/pull/<n>/merge. Zero when neither applies.
+// prNumberFromEnv is the pull request number from the GitHub Actions
+// environment: GITHUB_PR_NUMBER when a workflow exports it, otherwise the
+// number in a GITHUB_REF of the form refs/pull/<n>/merge. It is zero when
+// neither applies.
 func prNumberFromEnv() int {
 	if n, err := strconv.Atoi(os.Getenv("GITHUB_PR_NUMBER")); err == nil && n > 0 {
 		return n

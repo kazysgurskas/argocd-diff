@@ -52,7 +52,7 @@ spec:
         namePrefix: docs-
 `
 
-// TestHelmSourceValuesYAML pins ArgoCD's choice between the two inline
+// TestHelmSourceValuesYAML checks ArgoCD's choice between the two inline
 // forms: valuesObject wins over values, and integers keep their form.
 func TestHelmSourceValuesYAML(t *testing.T) {
 	tests := []struct {
@@ -110,7 +110,7 @@ func TestLoadKeepsOnlyArgoApplications(t *testing.T) {
 	}
 }
 
-// TestLoadReadsHelmSettings pins that the inline values, parameters, file
+// TestLoadReadsHelmSettings checks that the inline values, parameters, file
 // parameters and Kubernetes and API versions of a Helm source are read.
 func TestLoadReadsHelmSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "applications.yaml")
@@ -200,8 +200,8 @@ func TestSourcesSingleOrMany(t *testing.T) {
 	}
 }
 
-// TestRefSources pins that ref sources are keyed $<ref>, as ArgoCD keys
-// them, and that a ref set twice is refused.
+// TestRefSources checks that ref sources are keyed by $<ref>, as in ArgoCD,
+// and that a ref set twice is rejected.
 func TestRefSources(t *testing.T) {
 	values := &Source{RepoURL: "https://github.com/example/gitops", Ref: "values"}
 	shared := &Source{RepoURL: "https://github.com/example/shared", Ref: "shared", Path: "defaults"}
@@ -257,9 +257,10 @@ func TestCheckoutRepoURL(t *testing.T) {
 	}
 }
 
-// TestCheckoutRepoURLDoesNotCountRefRepos pins that a ref source from a
-// repository checked out somewhere else tells nothing about the checkout,
-// whatever its ref and whichever URL of the repository is given.
+// TestCheckoutRepoURLDoesNotCountRefRepos checks that a ref source from a
+// repository checked out somewhere else is not used to determine the
+// checkout's repository, whatever its ref and whichever URL of the
+// repository is given.
 func TestCheckoutRepoURLDoesNotCountRefRepos(t *testing.T) {
 	gitops := "https://github.com/example/gitops"
 	releases := "https://github.com/example/releases"
@@ -389,8 +390,8 @@ func TestSourceKinds(t *testing.T) {
 	}
 }
 
-// TestValidate pins which sources are refused, with ArgoCD's reasons, and
-// that every shape ArgoCD accepts passes.
+// TestValidate checks which sources are rejected, with ArgoCD's reasons,
+// and that every form of source that ArgoCD accepts passes.
 func TestValidate(t *testing.T) {
 	valid := map[string]Source{
 		"chart":           {Chart: "web"},

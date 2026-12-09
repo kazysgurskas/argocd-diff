@@ -59,10 +59,10 @@ func TestRenderMergesValueFilesInOrder(t *testing.T) {
 	}
 }
 
-// TestRenderAppliesValuesInHelmOrder pins the order `helm template`
-// applies values in: the value files, then the inline values, then --set,
-// --set-string and --set-file, each one winning over what came before. A
-// --set value is typed, and a --set-string value stays a string.
+// TestRenderAppliesValuesInHelmOrder checks the order in which `helm
+// template` applies values: the value files, then the inline values, then
+// --set, --set-string and --set-file. Each one overrides what came before.
+// A --set value is typed, and a --set-string value stays a string.
 func TestRenderAppliesValuesInHelmOrder(t *testing.T) {
 	chart := t.TempDir()
 	writeFiles(t, chart, map[string]string{
@@ -99,11 +99,11 @@ data:
 	}
 }
 
-// TestRenderReadsValuesAsHelmDoes pins that value files and inline values
-// are read with Helm's own parser, so a chart renders what `helm template`
-// renders for ArgoCD: YAML 1.1 booleans such as off are booleans, numbers
-// are floats and print as Go prints a float64, and the documents of a
-// multi-document file are merged.
+// TestRenderReadsValuesAsHelmDoes checks that value files and inline
+// values are read with Helm's own parser, so a chart renders the same
+// output that `helm template` renders for ArgoCD: YAML 1.1 booleans such as
+// off are booleans, numbers are floats and print the way Go prints a
+// float64, and the documents of a multi-document file are merged.
 func TestRenderReadsValuesAsHelmDoes(t *testing.T) {
 	chart := t.TempDir()
 	writeFiles(t, chart, map[string]string{
@@ -156,8 +156,8 @@ func TestRenderRejectsMalformedValues(t *testing.T) {
 	}
 }
 
-// TestRenderAddsAPIVersions pins that APIVersions reach a chart's
-// .Capabilities.APIVersions on top of the Kubernetes API versions Helm
+// TestRenderAddsAPIVersions checks that APIVersions are added to a chart's
+// .Capabilities.APIVersions, next to the Kubernetes API versions that Helm
 // knows, in both the group/version and the group/version/Kind form.
 func TestRenderAddsAPIVersions(t *testing.T) {
 	chart := t.TempDir()
@@ -223,10 +223,10 @@ func TestRenderRejectsMalformedKubeVersion(t *testing.T) {
 	}
 }
 
-// TestRenderIncludesHooksAndCRDs pins that the stream holds what `helm
+// TestRenderIncludesHooksAndCRDs checks that the stream holds what `helm
 // template --include-crds` prints: the chart's CRDs and resources, then its
-// hooks, each headed by its source, with test hooks and CRDs left out only
-// when asked.
+// hooks, each headed by its source. Test hooks and CRDs are left out only
+// when the options ask for it.
 func TestRenderIncludesHooksAndCRDs(t *testing.T) {
 	chart := t.TempDir()
 	writeFiles(t, chart, map[string]string{

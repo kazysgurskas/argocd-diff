@@ -22,8 +22,8 @@ Follow [Effective Go](https://go.dev/doc/effective_go),
   for it, and say what it is found by when the parameters don't:
   `InstanceAt(network, ip)` returning an instance's ID, not
   `Holder(network, ip)`, which coins a second word for an instance. Search
-  for a name before taking it: one already meaning something else is wrong
-  however well it reads.
+  for a name before you use it. A name that already means something else is
+  wrong, however well it reads.
 - Booleans and predicates read as a question: `isEmpty`, `hasPrefix`,
   `sameKeys`, `validName`, `Matches`, `Expired`.
 - Functions that act are verbs, with the object when it isn't obvious:
@@ -36,8 +36,8 @@ Follow [Effective Go](https://go.dev/doc/effective_go),
 - One word per concept across the codebase. Once something has a name, every
   identifier, log message, metric and doc page uses it; don't mix in
   synonyms.
-- Use a concept's full name in every identifier, not a shortened form of
-  it, however clear the short one seems where it stands. A type
+- Use the full name of a concept in every identifier, not a shortened
+  form, even when the short form seems clear in its context. A type
   `allocationTable` goes with `newAllocationTable`, `allocationTableOf`,
   `allocationTables` and `allocationTableExt`, not `table`, `tableOf`,
   `tables` and `tableExt`: a bare word such as table already means something
@@ -54,8 +54,8 @@ Follow [Effective Go](https://go.dev/doc/effective_go),
 - Use Go's idioms for common shapes: `Serve` for a loop accepting
   connections from a listener, `newX` for a constructor, `Close` to release.
 - Name parameters for their role when a function has one purpose:
-  `relayToGuest(client, guest)`, not `relay(a, b)`. `a, b` is for a helper
-  that is truly indifferent to which is which.
+  `relayToGuest(client, guest)`, not `relay(a, b)`. Use `a, b` only in a
+  helper where it doesn't matter which is which.
 - No "And" in a name. A function that does two things is split, or named
   for the one job the two serve: `serveWakeConnection`, not `wakeAndRelay`.
 - Before taking a word, check what the comments, docs and code around it
@@ -114,7 +114,8 @@ Follow [Go Doc Comments](https://go.dev/doc/comment).
   history; version control has those.
 - Track follow-up work where the project already does, not in scattered
   `TODO` comments.
-- Keep comments true: a change that makes one wrong updates it.
+- Keep comments true. When a change makes a comment wrong, update the
+  comment in the same change.
 - Wrap at about 80 columns, like the surrounding code.
 
 ### Messages
@@ -159,7 +160,8 @@ English, as a careful native speaker would write them.
 
 - Generated code and docs are regenerated from their source, never edited by
   hand.
-- A change in behaviour updates the hand-written docs that describe it.
+- When a change alters behaviour, update the hand-written docs that
+  describe it.
 
 ## Before finishing
 

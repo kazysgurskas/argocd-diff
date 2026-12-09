@@ -26,9 +26,9 @@ var update = flag.Bool("update", false, "rewrite the golden files under testdata
 // repository, base/ and head/.
 const smokeExample = "../../test/smoke/example"
 
-// webappApplication is an Application whose chart is pulled from a Helm
-// repository, given the repository URL, the chart version and more helm
-// settings, indented to sit under helm.
+// webappApplication is a template of an Application whose chart is pulled
+// from a Helm repository. It takes the repository URL, the chart version
+// and more helm settings, which must be indented to fit under helm.
 const webappApplication = `---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -47,8 +47,8 @@ spec:
       releaseName: webapp
 %s`
 
-// webappHeadHelm is what the head's webapp Application sets under helm
-// beyond its release name.
+// webappHeadHelm is the settings that the head's webapp Application has
+// under helm, besides its release name.
 const webappHeadHelm = `      valuesObject:
         replicas: 3
       parameters:
@@ -104,8 +104,8 @@ func TestRootMatchesGolden(t *testing.T) {
 	checkGolden(t, filepath.Join("testdata", "golden"), out)
 }
 
-// redaction matches what stands in for a Secret value: an HMAC with a key
-// that is new on every run.
+// redaction matches the text that replaces a Secret value: an HMAC with a
+// key that is new on every run.
 var redaction = regexp.MustCompile(`\*\*\*REDACTED:[0-9a-f]{8}\*\*\*`)
 
 // replaceRedactions replaces the HMAC in every redacted Secret value under

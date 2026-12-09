@@ -100,10 +100,11 @@ func TestParseManifestsRedactsSecrets(t *testing.T) {
 	}
 }
 
-// TestParseManifestsRedactsSecretsWithAKey pins the redaction a key makes:
-// each value becomes a short HMAC, so that with one key a value shows as
-// changed only when it changed, the same value in another Secret or under
-// another key looks different, and the value itself never shows.
+// TestParseManifestsRedactsSecretsWithAKey checks the redaction with a
+// redaction key. Each value becomes a short HMAC. With the same redaction
+// key, a value shows as changed only when it changed. The same value in
+// another Secret or under another key looks different, and the value
+// itself is never shown.
 func TestParseManifestsRedactsSecretsWithAKey(t *testing.T) {
 	secret := func(name, key, value string) string {
 		return "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: " + name + "\n  namespace: shop\nstringData:\n  " + key + ": " + value + "\n"
@@ -177,10 +178,10 @@ func TestManifestPath(t *testing.T) {
 	}
 }
 
-// TestPlaceManifests pins how the objects of one Application get paths of
-// their own: a repeated object is kept once, its last copy, as ArgoCD does,
-// and different objects that would share a path are set apart by API group
-// when their groups differ, and otherwise by a number.
+// TestPlaceManifests checks how the objects of one Application get paths
+// of their own. Only the last copy of a repeated object is kept, as ArgoCD
+// does. Different objects that would share a path are distinguished by API
+// group when their groups differ, and otherwise by a number.
 func TestPlaceManifests(t *testing.T) {
 	doc := func(apiVersion, kind, name, data string) string {
 		meta := "  name: " + name

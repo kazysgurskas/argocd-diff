@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Generates a GitOps repository with a given number of Argo CD Applications,
-# as a bare repository with two branches, main and change, and a checkout of
-# each:
+# Generates a GitOps repository with a given number of ArgoCD Applications.
+# The result is a bare repository with two branches, main and change, and a
+# checkout of each branch:
 #
 #   ./test/bench/fixture.sh <applications> <dir> <repo-url>
 #
@@ -9,19 +9,19 @@
 #   <dir>/base-branch     a checkout of main
 #   <dir>/target-branch   a checkout of change
 #
-# The checkouts have the names argocd-diff-preview reads them from.
+# argocd-diff-preview reads the checkouts from directories with these names.
 #
-# The Applications cycle through four kinds of source:
+# The Applications use four kinds of source in turn:
 #
 #   podinfo-N  the podinfo chart from its Helm repository, with a values file
-#              from this repository lent by a ref source
+#              that comes from this repository through a ref source
 #   web-N      a chart in this repository, with a values file outside it
 #   api-N      a kustomization over a shared base
 #   worker-N   a directory of plain manifests
 #
-# The change branch changes one group of four Applications in every ten (a
-# chart bump, an image tag in a values file, a kustomize image and a
-# ConfigMap) and adds one Application.
+# Four consecutive Applications, one of each kind, form a group. The change
+# branch changes one group in every ten (a chart bump, an image tag in a
+# values file, a kustomize image and a ConfigMap) and adds one Application.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
@@ -41,7 +41,7 @@ podinfo_version=6.7.0
 podinfo_head_version=6.7.1
 
 # emit copies its standard input to its standard output. Unlike cat, it
-# starts no process, which keeps writing thousands of files quick.
+# doesn't start a process, so writing thousands of files stays fast.
 emit() {
   local content
   IFS= read -r -d '' content || true
@@ -183,8 +183,9 @@ data:
 EOF
 }
 
-# generate writes applications.yaml and every file it points at, for main
-# when $1 is base and for head otherwise.
+# generate writes applications.yaml and every file that it refers to. It
+# writes them for the main branch when $1 is base, and for the change branch
+# otherwise.
 generate() {
   local side=$1
   rm -rf applications.yaml values apps
@@ -323,8 +324,9 @@ generate head
 git add -A
 git commit -q -m "head: change one group in ten, add one application"
 
-# --no-local copies the objects through Git's transport. The shortcut of
-# linking the object files loses some in a repository of thousands of files.
+# --no-local copies the objects through Git's transport. Without it, a local
+# clone hard-links the object files, and some of them are lost in a
+# repository with thousands of files.
 git clone -q --no-local --bare "$work" "$dir/repo.git"
 git clone -q --no-local -b main "$dir/repo.git" "$dir/base-branch"
 git clone -q --no-local -b change "$dir/repo.git" "$dir/target-branch"

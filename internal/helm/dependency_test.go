@@ -87,11 +87,12 @@ func TestBuildDependenciesLeavesChartWithoutDependencies(t *testing.T) {
 	}
 }
 
-// TestBuildDependenciesLeavesPresentDependency pins that a dependency
-// already under charts/ in a version that satisfies Chart.yaml is used as it
-// is, without contacting its repository, as ArgoCD only builds when
-// templating fails. Once Chart.yaml asks for a version the archive does not
-// satisfy, the dependency is missing and the repository is contacted.
+// TestBuildDependenciesLeavesPresentDependency checks that a dependency
+// that is already under charts/, in a version that satisfies Chart.yaml, is
+// used as it is and its repository is not contacted. This matches ArgoCD,
+// which builds dependencies only when templating fails. Once Chart.yaml
+// asks for a version that the archive does not satisfy, the dependency
+// counts as missing and the repository is contacted.
 func TestBuildDependenciesLeavesPresentDependency(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -117,10 +118,10 @@ func TestBuildDependenciesLeavesPresentDependency(t *testing.T) {
 	}
 }
 
-// TestBuildDependenciesArchivesLocalDependency pins that a file://
-// dependency is archived into a scratch copy of the chart, the chart itself
-// untouched, that .git is not copied and that a symbolic link in the chart
-// is followed.
+// TestBuildDependenciesArchivesLocalDependency checks that a file://
+// dependency is archived into a scratch copy of the chart and the chart
+// itself is not changed. It also checks that .git is not copied and that a
+// symbolic link in the chart is followed.
 func TestBuildDependenciesArchivesLocalDependency(t *testing.T) {
 	dir := t.TempDir()
 	writeCommonChart(t, dir)
@@ -161,9 +162,9 @@ func TestBuildDependenciesArchivesLocalDependency(t *testing.T) {
 	}
 }
 
-// TestBuildDependenciesRebuildsLocalDependency pins the case a stale
+// TestBuildDependenciesRebuildsLocalDependency checks the case that a stale
 // archive would hide: the source of a file:// dependency changes without a
-// version bump while an archive of the old one sits under charts/. The
+// version bump while an archive of the old source is under charts/. The
 // dependency is rebuilt and the change shows.
 func TestBuildDependenciesRebuildsLocalDependency(t *testing.T) {
 	dir := t.TempDir()
@@ -186,11 +187,11 @@ func TestBuildDependenciesRebuildsLocalDependency(t *testing.T) {
 }
 
 // TestBuildDependenciesDownloadsFromRepository serves a chart repository
-// over HTTP and pins that a dependency is downloaded from it both without a
-// Chart.lock, when the version is resolved and a lock written in the copy,
-// and with the lock, when `helm dependency build` downloads only from
-// repositories it is configured with. The user's own repositories.yaml is
-// left alone.
+// over HTTP and checks that a dependency is downloaded from it in two
+// cases. Without a Chart.lock, the version is resolved and a lock is
+// written in the copy. With the lock, `helm dependency build` downloads
+// only from repositories it is configured with. The user's own
+// repositories.yaml is not changed.
 func TestBuildDependenciesDownloadsFromRepository(t *testing.T) {
 	repositoryDir := t.TempDir()
 	common, err := loader.Load(writeCommonChart(t, t.TempDir()))

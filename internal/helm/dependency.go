@@ -19,16 +19,17 @@ import (
 	repo "helm.sh/helm/v4/pkg/repo/v1"
 )
 
-// BuildDependencies returns the directory to template the chart at
-// chartPath from, with every dependency its Chart.yaml declares under
-// charts/. A chart whose dependencies are all there, in versions that
-// satisfy it, is returned as it is. Otherwise the chart, and the local
-// charts its file:// dependencies name, are copied below scratchDir with
-// their layout kept, and the dependencies are built in the copy as `helm
-// dependency build` would: Chart.lock pins the versions when the chart has
-// one, else the version ranges are resolved and a Chart.lock is written in
-// the copy. Nothing is written to the chart itself. A file:// dependency
-// never counts as there, since its source changes without a version bump
+// BuildDependencies returns a directory from which the chart at chartPath
+// can be templated, with every dependency that its Chart.yaml declares
+// under charts/. If all dependencies are already there, in versions that
+// satisfy Chart.yaml, it returns chartPath. Otherwise it copies the chart,
+// and the local charts that its file:// dependencies point to, below
+// scratchDir, keeping their relative layout. It then builds the
+// dependencies in the copy as `helm dependency build` would. When the
+// chart has a Chart.lock, the lock pins the versions. Otherwise the
+// version ranges are resolved and a Chart.lock is written in the copy.
+// Nothing is written to the chart itself. A file:// dependency never
+// counts as present, because its source can change without a version bump
 // and an archive of it may be stale.
 func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	c, err := loader.Load(chartPath)
@@ -50,10 +51,11 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	}
 	copyPath := scratchPath(scratchDir, absPath)
 
-	// With a Chart.lock, the manager downloads only from repositories named
-	// in a repositories.yaml, so the chart's repositories get one of their
-	// own rather than being added to the user's. Downloads go to a scratch
-	// content cache rather than the user's Helm cache.
+	// With a Chart.lock, the manager downloads only from repositories listed
+	// in a repositories.yaml. The chart's repositories are written to a
+	// temporary repositories.yaml instead of being added to the user's.
+	// Downloads go to a scratch content cache instead of the user's Helm
+	// cache.
 	repositoryDir, err := os.MkdirTemp("", "argocd-diff-repositories-")
 	if err != nil {
 		return "", err
@@ -93,9 +95,9 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	return copyPath, nil
 }
 
-// hasMissingDependencies reports whether a dependency the chart declares is
-// not under charts/ in a version that satisfies it, or comes from a file://
-// path.
+// hasMissingDependencies reports whether a dependency that the chart
+// declares is not under charts/ in a version that satisfies the
+// declaration, or comes from a file:// path.
 func hasMissingDependencies(c *chart.Chart) bool {
 	for _, declared := range c.Metadata.Dependencies {
 		if strings.HasPrefix(declared.Repository, "file://") || !hasDependency(c, declared) {
@@ -105,8 +107,8 @@ func hasMissingDependencies(c *chart.Chart) bool {
 	return false
 }
 
-// hasDependency reports whether a chart named as declared, in a version
-// that satisfies it, is loaded from charts/.
+// hasDependency reports whether a chart loaded from charts/ has the
+// declared name and a version that satisfies the declared constraint.
 func hasDependency(c *chart.Chart, declared *chart.Dependency) bool {
 	for _, loaded := range c.Dependencies() {
 		if loaded.Name() == declared.Name && satisfies(declared.Version, loaded.Metadata.Version) {
@@ -116,8 +118,8 @@ func hasDependency(c *chart.Chart, declared *chart.Dependency) bool {
 	return false
 }
 
-// satisfies reports whether version meets constraint, an empty constraint
-// being met by any version.
+// satisfies reports whether version meets constraint. Any version meets an
+// empty constraint.
 func satisfies(constraint, version string) bool {
 	if constraint == "" {
 		return true
@@ -131,8 +133,8 @@ func satisfies(constraint, version string) bool {
 }
 
 // localChartDirectories returns the chart's directory dir and the
-// directories its file:// dependencies name, which Helm resolves relative
-// to the chart unless absolute.
+// directories that its file:// dependencies point to. Helm resolves them
+// relative to the chart unless they are absolute.
 func localChartDirectories(dir string, c *chart.Chart) []string {
 	dirs := []string{dir}
 	for _, dependency := range c.Metadata.Dependencies {
@@ -148,14 +150,15 @@ func localChartDirectories(dir string, c *chart.Chart) []string {
 	return dirs
 }
 
-// scratchPath mirrors the absolute path dir below scratchDir, so that the
-// relative paths between copied charts still hold.
+// scratchPath returns the path below scratchDir that mirrors the absolute
+// path dir, so that the relative paths between copied charts stay valid.
 func scratchPath(scratchDir, dir string) string {
 	return filepath.Join(scratchDir, strings.TrimPrefix(dir, filepath.VolumeName(dir)))
 }
 
-// copyDirectory copies the tree at src to dst, following symbolic links so
-// that the copy stands on its own, and leaving .git directories out.
+// copyDirectory copies the tree at src to dst. It follows symbolic links,
+// so that the copy does not depend on files outside it, and it skips .git
+// directories.
 func copyDirectory(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -203,9 +206,9 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 	return os.WriteFile(dst, data, perm) //nolint:gosec // dst is below the scratch directory, built from paths the walk found
 }
 
-// writeRepositories writes a Helm repositories.yaml at path with an entry
-// per URL, named after a hash of the URL as `helm dependency update` names
-// the repositories it adds for itself.
+// writeRepositories writes a Helm repositories.yaml at path with one entry
+// per URL. Each entry is named after a hash of the URL, the way `helm
+// dependency update` names the repositories that it adds for itself.
 func writeRepositories(path string, urls []string) error {
 	file := repo.NewFile()
 	for _, url := range urls {

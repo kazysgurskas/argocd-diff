@@ -6,13 +6,14 @@
 #
 #   ./test/bench/argo-diff-loop.sh <repo-url> <revision> [workers]
 #
-# It checks the server version, lists the Applications, and diffs each one
-# that has a source in <repo-url> against <revision> with "argocd app diff",
-# <workers> at a time (argo-diff's default is 4). A multi-source Application
-# gets the revision for each source in <repo-url>, by position. The diffs
-# go to stdout, where argo-diff reads them. The argocd CLI must already be
-# logged in, for example through ARGOCD_OPTS. What argo-diff does on top,
-# calling the GitHub API and posting a comment, is left out.
+# It checks the server version and lists the Applications. Then it runs
+# "argocd app diff" against <revision> for each Application that has a
+# source in <repo-url>, <workers> at a time (the default of argo-diff is 4).
+# For a multi-source Application, it passes the revision for each source in
+# <repo-url>, by position. The diffs are written to stdout, where argo-diff
+# reads them. The argocd CLI must already be logged in, for example through
+# ARGOCD_OPTS. The script leaves out the other things that argo-diff does:
+# the GitHub API calls and the comment.
 set -euo pipefail
 
 if [ $# -lt 2 ]; then

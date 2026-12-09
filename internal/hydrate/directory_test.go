@@ -55,12 +55,14 @@ func TestRenderDirectory(t *testing.T) {
 	}
 }
 
-// TestRenderDirectoryPicksFilesAsArgoCD pins which files of a directory
-// source are read, as ArgoCD picks them: JSON files as well as YAML ones,
-// the exclude pattern before the include pattern, both matched against the
-// path below the source with * matching a slash and {a,b} alternatives, no
-// file with the skip marker, any extension when the extension filter is
-// off, and a YAML file that does not parse only when it is not a manifest.
+// TestRenderDirectoryPicksFilesAsArgoCD checks that the files of a
+// directory source are selected the way ArgoCD selects them. JSON files
+// are read as well as YAML files. The exclude pattern is applied before
+// the include pattern. Both are matched against the path below the source,
+// where * matches a slash and {a,b} lists alternatives. A file with the
+// skip marker is not read. Any extension is read when the extension filter
+// is off. A YAML file that does not parse is skipped only when it is not a
+// manifest.
 func TestRenderDirectoryPicksFilesAsArgoCD(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -112,9 +114,9 @@ func TestRenderDirectoryPicksFilesAsArgoCD(t *testing.T) {
 	}
 }
 
-// TestRenderDirectoryRefusesBadFiles pins what fails a directory source:
-// a JSON file with more than one object, and a manifest that does not
-// parse.
+// TestRenderDirectoryRefusesBadFiles checks what makes a directory source
+// fail: a JSON file with more than one object, and a manifest that does
+// not parse.
 func TestRenderDirectoryRefusesBadFiles(t *testing.T) {
 	for name, content := range map[string]string{
 		"two.json":    `{"kind": "A"} {"kind": "B"}`,
@@ -132,8 +134,8 @@ func TestRenderDirectoryRefusesBadFiles(t *testing.T) {
 	}
 }
 
-// TestRenderDirectoryLeavesOutJsonnet pins that Jsonnet files, which are
-// not evaluated here, are left out and named in the reason, while the
+// TestRenderDirectoryLeavesOutJsonnet checks that Jsonnet files, which are
+// not evaluated here, are skipped and listed in the reason, while the
 // other files still render.
 func TestRenderDirectoryLeavesOutJsonnet(t *testing.T) {
 	root := t.TempDir()
@@ -156,10 +158,10 @@ func TestRenderDirectoryLeavesOutJsonnet(t *testing.T) {
 	}
 }
 
-// TestRenderDirectoryFollowsSymbolicLinksInsideTheRepository pins that a
-// symbolic link to a file in the checkout is read, one whose target is
-// outside it fails the render, and one whose target is missing is left
-// out.
+// TestRenderDirectoryFollowsSymbolicLinksInsideTheRepository checks that a
+// symbolic link to a file in the checkout is read, that a link whose
+// target is outside the checkout fails the render, and that a link whose
+// target is missing is skipped.
 func TestRenderDirectoryFollowsSymbolicLinksInsideTheRepository(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	writeTree(t, root, map[string]string{"app/a.yaml": "kind: A\n", "shared/b.yaml": "kind: B\n"})
@@ -200,10 +202,11 @@ func TestRenderDirectoryRejectsFile(t *testing.T) {
 	}
 }
 
-// TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory pins that a
-// source lending its files under ref renders nothing, and that a path with
-// neither Chart.yaml nor kustomization is a directory of manifests, as
-// ArgoCD detects it, even without a directory block.
+// TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory checks that a
+// source that only provides files through its ref renders nothing. It also
+// checks that a path with neither a Chart.yaml nor a kustomization file is
+// a directory of manifests, as ArgoCD detects it, even without a directory
+// block.
 func TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -227,9 +230,9 @@ func TestRenderSkipsRefOnlySourceAndReadsBarePathAsDirectory(t *testing.T) {
 	}
 }
 
-// TestRenderBuildsKustomization pins that a Kustomize source, detected by
-// its kustomization file or named by its block, is built, with the block's
-// settings applied.
+// TestRenderBuildsKustomization checks that a Kustomize source, detected
+// by its kustomization file or by its kustomize block, is built with the
+// block's settings applied.
 func TestRenderBuildsKustomization(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -259,9 +262,9 @@ func TestRenderBuildsKustomization(t *testing.T) {
 	}
 }
 
-// TestRenderLeavesOutPluginSources pins that a plugin source, the one kind
-// not rendered, is left out and returned with the reason rather than
-// refused.
+// TestRenderLeavesOutPluginSources checks that a plugin source, the only
+// kind that is not rendered, is skipped and returned with the reason
+// instead of being rejected.
 func TestRenderLeavesOutPluginSources(t *testing.T) {
 	var app application.Application
 	app.Metadata.Name = "p"
@@ -277,11 +280,11 @@ func TestRenderLeavesOutPluginSources(t *testing.T) {
 	}
 }
 
-// TestRenderSkipsPathSourcesFromAnotherRepository pins that a path source,
-// whether a directory or a chart, from a repository other than the values
-// source's is not looked for in the checkout: it is left out, and returned
-// with the reason, and the other sources still render. The repository is matched ignoring
-// case and a .git suffix.
+// TestRenderSkipsPathSourcesFromAnotherRepository checks that a path
+// source, whether a directory or a chart, from a repository other than the
+// values source's is not looked for in the checkout. It is skipped and
+// returned with the reason, and the other sources still render. The
+// repository is matched ignoring case and a .git suffix.
 func TestRenderSkipsPathSourcesFromAnotherRepository(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/a.yaml": "kind: ConfigMap\nmetadata:\n  name: a\n"})
@@ -313,9 +316,9 @@ func TestRenderSkipsPathSourcesFromAnotherRepository(t *testing.T) {
 	}
 }
 
-// TestRenderReadsDirectorySourcesWithoutValuesSource pins that an
-// Application with no values source, such as one rendered from a hydrated
-// branch, has every directory source read from the checkout, whatever its
+// TestRenderReadsDirectorySourcesWithoutValuesSource checks that when an
+// Application has no values source, such as one rendered from a hydrated
+// branch, every directory source is read from the checkout, whatever its
 // repository.
 func TestRenderReadsDirectorySourcesWithoutValuesSource(t *testing.T) {
 	root := t.TempDir()
@@ -333,8 +336,9 @@ func TestRenderReadsDirectorySourcesWithoutValuesSource(t *testing.T) {
 	}
 }
 
-// TestRenderDirectoryResolvesAgainstRoot pins that source paths are relative
-// to Options.Root, the checkout, and not to the working directory.
+// TestRenderDirectoryResolvesAgainstRoot checks that source paths are
+// relative to Options.Root, the checkout, and not to the working
+// directory.
 func TestRenderDirectoryResolvesAgainstRoot(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"apps/web/a.yaml": "kind: A\n"})
@@ -351,9 +355,9 @@ func TestRenderDirectoryResolvesAgainstRoot(t *testing.T) {
 	}
 }
 
-// TestRenderKeepsTheLastCopyOfARepeatedObject pins that an object two
-// sources both render is kept once, from the later source, as ArgoCD does,
-// and is reported as repeated.
+// TestRenderKeepsTheLastCopyOfARepeatedObject checks that an object that
+// two sources both render is kept once, from the later source, as ArgoCD
+// does, and is reported as repeated.
 func TestRenderKeepsTheLastCopyOfARepeatedObject(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -379,9 +383,9 @@ func TestRenderKeepsTheLastCopyOfARepeatedObject(t *testing.T) {
 	}
 }
 
-// TestRenderReportsJsonnetAndRendersTheRest pins that a directory source
-// with Jsonnet files is both rendered, from its other files, and reported
-// as skipped, with the files named.
+// TestRenderReportsJsonnetAndRendersTheRest checks that a directory source
+// with Jsonnet files is rendered from its other files and also reported as
+// skipped, with the Jsonnet files listed.
 func TestRenderReportsJsonnetAndRendersTheRest(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{

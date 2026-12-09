@@ -21,25 +21,25 @@ import (
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
-// BuildOptions tune a build: the `kustomize build` flags that ArgoCD's
-// kustomize.buildOptions setting may carry and that an in-process build
-// can honor, and the Kubernetes version charts inflate for. The zero value
-// is `kustomize build` with its defaults.
+// BuildOptions tune a build. They hold the `kustomize build` flags that
+// ArgoCD's kustomize.buildOptions setting can contain and that an
+// in-process build supports, and the Kubernetes version that charts are
+// inflated for. The zero value is `kustomize build` with its defaults.
 type BuildOptions struct {
-	// LoadRestrictions says where a kustomization may load files from. The
-	// zero value means from below its own directory only.
+	// LoadRestrictions sets where a kustomization may load files from. The
+	// zero value allows only files below its own directory.
 	LoadRestrictions types.LoadRestrictions
-	// EnableHelm lets helmCharts entries inflate charts, which runs the
-	// HelmCommand binary, helm when empty.
+	// EnableHelm lets helmCharts entries inflate charts. This runs the
+	// HelmCommand binary, or helm when HelmCommand is empty.
 	EnableHelm  bool
 	HelmCommand string
-	// KubeVersion is the Kubernetes version helmCharts entries inflate for
-	// when the source's kustomize block sets none, as ArgoCD passes the
-	// cluster's. Empty leaves it to helm.
+	// KubeVersion is the Kubernetes version that helmCharts entries are
+	// inflated for when the source's kustomize block sets none. ArgoCD
+	// passes the cluster's version here. When it is empty, helm chooses.
 	KubeVersion string
-	// APIVersions are the API versions helmCharts entries inflate with
-	// when the source's kustomize block sets none, as ArgoCD passes the
-	// cluster's.
+	// APIVersions are the API versions that helmCharts entries are inflated
+	// with when the source's kustomize block sets none. ArgoCD passes the
+	// cluster's API versions here.
 	APIVersions []string
 }
 
@@ -47,8 +47,8 @@ type BuildOptions struct {
 // passes it to `kustomize build`. It accepts --enable-helm, --helm-command
 // <binary> and --load-restrictor LoadRestrictionsNone or
 // LoadRestrictionsRootOnly, with the value in the next word or after an
-// equals sign. Any other flag is refused, since no kustomize binary runs
-// here to take it.
+// equals sign. Any other flag is rejected, because no kustomize binary
+// runs here that could take it.
 func ParseBuildOptions(s string) (BuildOptions, error) {
 	var opts BuildOptions
 	words := strings.Fields(s)
@@ -82,9 +82,9 @@ func ParseBuildOptions(s string) (BuildOptions, error) {
 	return opts, nil
 }
 
-// ErrConflict says that a label or annotation of the Application's
-// kustomize block is already set in the kustomization, which ArgoCD
-// refuses unless the force setting for it is on.
+// ErrConflict means that a label or annotation of the Application's
+// kustomize block is already set in the kustomization. ArgoCD rejects this
+// unless the force setting for it is on.
 var ErrConflict = errors.New("already set in the kustomization")
 
 // IsKustomization reports whether dir holds a kustomization file, which is
@@ -95,15 +95,15 @@ func IsKustomization(dir string) bool {
 
 // Render builds the kustomization at dir and returns the manifest stream.
 //
-// The build is `kustomize build` with its defaults, changed only by build:
-// files load from below dir only, and neither plugins nor Helm chart
-// inflation run. settings, the source's kustomize block, is applied to the
-// kustomization first, the way ArgoCD applies it with `kustomize edit`. The
-// edit happens in memory, so the file on disk is left as it is. A label or
-// annotation the kustomization already sets is refused with ErrConflict
-// unless the force setting for it is on. Settings that only a kustomize
-// binary or ArgoCD's build environment could act on are logged as warnings
-// and otherwise ignored.
+// The build is `kustomize build` with its defaults, and only build changes
+// them. By default, files are loaded only from below dir, and neither
+// plugins nor Helm chart inflation run. settings is the source's kustomize
+// block. It is applied to the kustomization first, the way ArgoCD applies
+// it with `kustomize edit`. The edit happens in memory, so the file on disk
+// is not changed. A label or annotation that the kustomization already
+// sets is rejected with ErrConflict unless the force setting for it is on.
+// Settings that only a kustomize binary or ArgoCD's build environment could
+// act on are logged as warnings and otherwise ignored.
 func Render(dir string, settings *application.KustomizeSource, build BuildOptions) (string, error) {
 	warnUnsupported(dir, settings)
 	disk := filesys.MakeFsOnDisk()
@@ -143,11 +143,11 @@ func Render(dir string, settings *application.KustomizeSource, build BuildOption
 	return string(out), nil
 }
 
-// warnUnsupported logs the settings ArgoCD would act on that the build here
-// cannot: a kustomize version, since the library's own version builds, and
-// build environment variables such as ${ARGOCD_APP_NAME}, which ArgoCD
-// substitutes in images and labels, and in annotations when
-// commonAnnotationsEnvsubst is set.
+// warnUnsupported logs the settings that ArgoCD would act on and this build
+// cannot. One is a kustomize version, because the build always uses the
+// library's own version. The other is build environment variables such as
+// ${ARGOCD_APP_NAME}, which ArgoCD substitutes in images and labels, and in
+// annotations when commonAnnotationsEnvsubst is set.
 func warnUnsupported(dir string, s *application.KustomizeSource) {
 	if s == nil {
 		return
@@ -166,8 +166,9 @@ func warnUnsupported(dir string, s *application.KustomizeSource) {
 }
 
 // edited returns fs with the kustomization in dir replaced, in memory, by
-// one with settings applied. It returns fs as it is when settings changes
-// nothing or when dir holds no kustomization; the build reports the latter.
+// a copy that has settings applied. It returns fs unchanged when settings
+// changes nothing or when dir holds no kustomization. The build reports a
+// missing kustomization.
 func edited(fs filesys.FileSystem, dir string, settings *application.KustomizeSource) (filesys.FileSystem, error) {
 	if !hasSettings(settings) {
 		return fs, nil
@@ -222,12 +223,12 @@ func kustomizationFile(fs filesys.FileSystem, dir string) string {
 
 // apply sets settings on the kustomization in dir the way ArgoCD's
 // `kustomize edit` calls would. The name prefix, name suffix and namespace
-// replace what is there. An image or replica entry replaces the entry of
-// the same name. Labels and annotations are added, but a key the
-// kustomization already sets is refused unless the force setting for it is
-// on. Patches are appended. Components are appended once each, and with
-// ignoreMissingComponents a component directory without a kustomization is
-// left out.
+// replace the existing ones. An image or replica entry replaces the entry
+// with the same name. Labels and annotations are added, but a key that the
+// kustomization already sets is rejected unless the force setting for it
+// is on. Patches are appended. Each component is appended once. With
+// ignoreMissingComponents, a component whose path does not exist is
+// skipped.
 func apply(k *types.Kustomization, fs filesys.FileSystem, dir string, settings *application.KustomizeSource) error {
 	if settings.NamePrefix != "" {
 		k.NamePrefix = settings.NamePrefix
@@ -284,9 +285,10 @@ func apply(k *types.Kustomization, fs filesys.FileSystem, dir string, settings *
 	return nil
 }
 
-// existingLabels are the labels the kustomization already sets in the place
-// `kustomize edit add label` would write to: commonLabels, or the labels
-// entry without selectors that matches the templates choice.
+// existingLabels are the labels that the kustomization already sets in the
+// place where `kustomize edit add label` would write them: commonLabels,
+// or the labels entry without selectors that has the same includeTemplates
+// value as the settings.
 func existingLabels(k *types.Kustomization, settings *application.KustomizeSource) map[string]string {
 	if !settings.LabelWithoutSelector {
 		return k.CommonLabels //nolint:staticcheck // deprecated, but it is where `kustomize edit add label` looks for an existing key
@@ -297,9 +299,10 @@ func existingLabels(k *types.Kustomization, settings *application.KustomizeSourc
 	return nil
 }
 
-// labelsWithoutSelectors is the kustomization's labels entry that leaves
-// selectors alone and matches includeTemplates, which is the entry
-// `kustomize edit add label --without-selector` writes to, or nil.
+// labelsWithoutSelectors is the kustomization's labels entry that does not
+// label selectors and has the given includeTemplates value. This is the
+// entry that `kustomize edit add label --without-selector` writes to. It
+// is nil when there is no such entry.
 func labelsWithoutSelectors(k *types.Kustomization, includeTemplates bool) *types.Label {
 	for i := range k.Labels {
 		if !k.Labels[i].IncludeSelectors && k.Labels[i].IncludeTemplates == includeTemplates {
@@ -310,12 +313,12 @@ func labelsWithoutSelectors(k *types.Kustomization, includeTemplates bool) *type
 }
 
 // addLabels writes the labels where `kustomize edit add label` writes them.
-// Without selectors they go to the matching labels entry, or a new one.
-// With selectors they go to commonLabels when the kustomization uses it,
-// because kustomize applies commonLabels after every labels entry and a
-// new entry could not override a key set there; a kustomization without
-// commonLabels gets a labels entry with includeSelectors, which means the
-// same without the deprecated field.
+// Without selectors, they go to the matching labels entry, or to a new one.
+// With selectors, they go to commonLabels when the kustomization uses it.
+// kustomize applies commonLabels after every labels entry, so a new entry
+// could not override a key that is set there. A kustomization without
+// commonLabels gets a labels entry with includeSelectors, which has the
+// same effect without the deprecated field.
 func addLabels(k *types.Kustomization, settings *application.KustomizeSource) {
 	switch {
 	case settings.LabelWithoutSelector:
@@ -335,10 +338,10 @@ func addLabels(k *types.Kustomization, settings *application.KustomizeSource) {
 	}
 }
 
-// refuseConflicts refuses a key of added that existing already sets, as
-// `kustomize edit add` does without --force, unless forced. what names the
-// kind of key in the error and force the ArgoCD setting that allows the
-// override.
+// refuseConflicts returns an error for a key of added that existing
+// already sets, as `kustomize edit add` does without --force. It returns
+// nil when forced is true. In the error, what is the kind of key and force
+// is the ArgoCD setting that allows the override.
 func refuseConflicts(what string, existing, added map[string]string, forced bool, force string) error {
 	if forced {
 		return nil
@@ -374,7 +377,7 @@ func convertPatch(patch application.KustomizePatch) types.Patch {
 
 // parseImage reads an image override as `kustomize edit set image` does:
 // name=newName:newTag, name=newName@digest, name:newTag, name@digest or
-// name=newName, where a name may carry a registry port.
+// name=newName. A name may include a registry port.
 func parseImage(arg string) (types.Image, error) {
 	name, value, hasNewName := strings.Cut(arg, "=")
 	if !hasNewName {

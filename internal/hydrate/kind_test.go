@@ -6,8 +6,8 @@ import (
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
-// TestSourceKind pins ArgoCD's precedence: an explicit block, then chart,
-// then what the path holds, with a plain directory as the fallback.
+// TestSourceKind checks ArgoCD's precedence: an explicit block, then chart,
+// then what the path contains, with a plain directory as the fallback.
 func TestSourceKind(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
