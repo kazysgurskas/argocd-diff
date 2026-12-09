@@ -91,7 +91,7 @@ func TestMarkdownCollapsesLargeTables(t *testing.T) {
 	}
 }
 
-// TestMarkdownCapsTheTable pins that the table lists at most maxTableRows
+// TestMarkdownCapsTheTable checks that the table lists at most maxTableRows
 // applications and says how many more the report lists, so that a summary
 // stays within GitHub's limit for a comment.
 func TestMarkdownCapsTheTable(t *testing.T) {
@@ -115,10 +115,10 @@ func TestMarkdownCapsTheTable(t *testing.T) {
 	}
 }
 
-// TestMarkdownWarnsAboutSkippedSources pins that sources that were not
-// rendered are listed in a warning, whether or not anything changed, with
-// the side they were left out of when it is only one, a reason that spans
-// lines kept on one, and a long list cut short.
+// TestMarkdownWarnsAboutSkippedSources checks that sources that were not
+// rendered are listed in a warning, whether or not anything changed. A
+// source skipped on only one side is marked with that side, a reason that
+// spans lines is put on one line, and a long list is cut short.
 func TestMarkdownWarnsAboutSkippedSources(t *testing.T) {
 	skipped := []diff.SkippedSource{
 		{App: "web", Source: "https://github.com/example/gitops path apps/web", Reason: "Plugin sources are not rendered", Base: true, Head: true},
@@ -171,8 +171,8 @@ func TestMarkdownWarnsAboutSkippedSources(t *testing.T) {
 	}
 }
 
-// TestMarkdownWarnsAboutRepeatedResources pins that objects rendered more
-// than once are listed in the warning, on their own or after the sources
+// TestMarkdownWarnsAboutRepeatedResources checks that objects rendered more
+// than once are listed in the warning, either alone or after the sources
 // that were not rendered.
 func TestMarkdownWarnsAboutRepeatedResources(t *testing.T) {
 	repeated := []diff.RepeatedResource{{App: "web", Path: "shop/ConfigMap/config.yaml", Count: 2, Head: true}}

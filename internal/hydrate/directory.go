@@ -20,7 +20,8 @@ import (
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
-// skipRenderingMarker in a file keeps ArgoCD from reading it as manifests.
+// skipRenderingMarker is a marker in a file that stops ArgoCD from reading
+// the file as manifests.
 const skipRenderingMarker = "+argocd:skip-file-rendering"
 
 // manifestFile matches the names of the files ArgoCD reads from a
@@ -28,22 +29,25 @@ const skipRenderingMarker = "+argocd:skip-file-rendering"
 var manifestFile = regexp.MustCompile(`^.*\.(yaml|yml|json|jsonnet)$`)
 
 // renderDirectory joins the manifests of the files under source.Path,
-// relative to opts.Root, into one stream, each document on its own, in path
-// order. It picks the files as ArgoCD does:
+// relative to opts.Root, into one stream of separate documents, in path
+// order. It selects the files the way ArgoCD does:
 //
 //   - only .yaml, .yml, .json and .jsonnet files, unless the directory
 //     block sets disableExtensionFilter;
-//   - in subdirectories only when the directory block sets recurse;
-//   - not those that its exclude pattern matches, and only those that its
-//     include pattern matches, both matched against the path below
-//     source.Path, where * also matches a slash and {a,b} means a or b;
-//   - not those that hold the +argocd:skip-file-rendering marker.
+//   - files in subdirectories only when the directory block sets recurse;
+//   - no file that the exclude pattern matches, and only files that the
+//     include pattern matches. Both patterns are matched against the path
+//     below source.Path, where * also matches a slash and {a,b} means a or
+//     b;
+//   - no file that contains the +argocd:skip-file-rendering marker.
 //
-// A symbolic link is followed when its target is inside opts.Root, and
-// fails the render otherwise. A JSON file must hold one object. A YAML file
-// that does not parse is left out, unless it looks like a manifest, which
-// fails the render. Jsonnet files are not evaluated: they are left out, and
-// skipped is the reason that names them.
+// A symbolic link is followed when its target is a file inside opts.Root. A
+// link to a target outside opts.Root fails the render. A link whose target
+// is missing or is not a file is skipped with a warning. A JSON file must
+// hold one object. A YAML file that does not parse is skipped, unless it
+// looks like a manifest, in which case it fails the render. Jsonnet files
+// are not evaluated. They are skipped, and the skipped result is the
+// reason, which lists them.
 func renderDirectory(source *application.Source, opts Options) (stream, skipped string, err error) {
 	root := filepath.Join(opts.Root, source.Path)
 	info, err := os.Stat(root)
@@ -162,9 +166,9 @@ func isWithin(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// matchesGlob reports whether pattern matches path as ArgoCD matches a
-// directory source's include and exclude patterns. A pattern that does not
-// compile matches nothing, as in ArgoCD.
+// matchesGlob reports whether pattern matches path, the way ArgoCD matches
+// the include and exclude patterns of a directory source. A pattern that
+// does not compile matches nothing, as in ArgoCD.
 func matchesGlob(pattern, path string) bool {
 	compiled, err := glob.Compile(pattern)
 	if err != nil {
@@ -174,8 +178,8 @@ func matchesGlob(pattern, path string) bool {
 	return compiled.Match(path)
 }
 
-// checkJSONObject returns an error unless content holds one JSON object,
-// which is all ArgoCD reads from a .json file.
+// checkJSONObject returns an error unless content holds one JSON object.
+// That is all that ArgoCD reads from a .json file.
 func checkJSONObject(content []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	var object map[string]any
@@ -205,7 +209,8 @@ func checkYAML(content []byte) error {
 }
 
 // looksLikeManifest reports whether content looks like a Kubernetes
-// manifest, as ArgoCD tells a broken manifest from some other YAML file.
+// manifest. ArgoCD uses the same check to distinguish a broken manifest
+// from another kind of YAML file.
 func looksLikeManifest(content []byte) bool {
 	return bytes.Contains(content, []byte("apiVersion:")) &&
 		bytes.Contains(content, []byte("kind:")) &&

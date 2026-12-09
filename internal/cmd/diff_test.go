@@ -61,7 +61,8 @@ func TestApplicationsOf(t *testing.T) {
 	if len(apps) != 3 || apps["a"].Cluster != "c2" || apps["gone"].Project != "prod" || apps["new"].Cluster != "c3" {
 		t.Errorf("apps = %+v", apps)
 	}
-	// No applications.yaml in a tree is fine; an explicit missing file is not.
+	// A tree without applications.yaml is fine. A file that is given
+	// explicitly must exist.
 	if apps, err := applicationsOf(t.TempDir(), "", t.TempDir(), ""); err != nil || len(apps) != 0 {
 		t.Errorf("no files: %v %v", apps, err)
 	}
@@ -70,8 +71,9 @@ func TestApplicationsOf(t *testing.T) {
 	}
 }
 
-// TestRootDiffsRenderedTrees pins --no-hydrate: two trees rendered earlier
-// are diffed as they are, into the report and the summary.
+// TestRootDiffsRenderedTrees checks --no-hydrate: two trees rendered
+// earlier are diffed as they are, and the report and the summary are
+// written.
 func TestRootDiffsRenderedTrees(t *testing.T) {
 	dir := t.TempDir()
 	for side, replicas := range map[string]string{"base": "1", "head": "2"} {
@@ -108,9 +110,9 @@ func TestRootDiffsRenderedTrees(t *testing.T) {
 	}
 }
 
-// TestSkippedSources pins that the sources left out of base and of head
-// are merged into one sorted list, with a source left out of both for the
-// same reason listed once and marked for both sides.
+// TestSkippedSources checks that the sources skipped in base and in head
+// are merged into one sorted list. A source skipped on both sides for the
+// same reason is listed once and marked for both sides.
 func TestSkippedSources(t *testing.T) {
 	plugin := hydrate.SkippedSource{Application: "web", Source: "https://github.com/example/gitops path apps/web", Reason: "Plugin sources are not rendered"}
 	foreign := hydrate.SkippedSource{Application: "web", Source: "https://github.com/example/other path charts/web", Reason: "its repository is not the checkout's"}
@@ -129,9 +131,9 @@ func TestSkippedSources(t *testing.T) {
 	}
 }
 
-// TestRepeatedResources pins that the objects rendered more than once in
-// base and in head are merged into one sorted list, with an object repeated
-// as often on both sides listed once.
+// TestRepeatedResources checks that the objects rendered more than once in
+// base and in head are merged into one sorted list. An object repeated the
+// same number of times on both sides is listed once.
 func TestRepeatedResources(t *testing.T) {
 	config := hydrate.RepeatedResource{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 2}
 	more := hydrate.RepeatedResource{Application: "web", Path: "shop/ConfigMap/config.yaml", Count: 3}
@@ -147,8 +149,8 @@ func TestRepeatedResources(t *testing.T) {
 	}
 }
 
-// TestRootHintsNoHydrate pins the error for a rendered tree given without
-// --no-hydrate: it names the flag.
+// TestRootHintsNoHydrate checks the error for a rendered tree given without
+// --no-hydrate: it mentions the flag.
 func TestRootHintsNoHydrate(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "base", "app", "Kind", "x.yaml"), "kind: Kind\n")
@@ -172,9 +174,10 @@ func writeFile(t testing.TB, path, content string) {
 	}
 }
 
-// TestRootHydratesAndDiffsCheckouts pins the one-command form: --applications
-// names the Application file inside each checkout, whose source paths are
-// relative to that checkout, and the rendered trees land under --rendered.
+// TestRootHydratesAndDiffsCheckouts checks the one-command form.
+// --applications sets the Application file inside each checkout, its source
+// paths are relative to that checkout, and the rendered trees are written
+// under --rendered.
 func TestRootHydratesAndDiffsCheckouts(t *testing.T) {
 	dir := t.TempDir()
 	for side, replicas := range map[string]string{"base": "1", "head": "2"} {
@@ -186,7 +189,7 @@ func TestRootHydratesAndDiffsCheckouts(t *testing.T) {
 	}
 	rendered := filepath.Join(dir, "rendered")
 	html, summary := filepath.Join(dir, "diff.html"), filepath.Join(dir, "diff.md")
-	// Left by an earlier run; must not reach the diff.
+	// A file left by an earlier run. It must not appear in the diff.
 	stale := filepath.Join(rendered, "head", "gone.stage.c1", "Kind", "x.yaml")
 	writeFile(t, stale, "kind: Kind\nmetadata:\n  name: x\n")
 
@@ -221,10 +224,9 @@ func TestRootHydratesAndDiffsCheckouts(t *testing.T) {
 	}
 }
 
-// TestRootReadsRefRepoOnBothSides pins that --ref-repo names one checkout
-// of another repository, which the base and the head are both rendered
-// with, and that without it a $<ref>/ value file from that repository fails
-// the run.
+// TestRootReadsRefRepoOnBothSides checks that --ref-repo gives one checkout
+// of another repository, that both base and head are rendered with it, and
+// that without it a $<ref>/ value file from that repository fails the run.
 func TestRootReadsRefRepoOnBothSides(t *testing.T) {
 	dir := t.TempDir()
 	writeChartCheckout(t, filepath.Join(dir, "base"), "1")
@@ -268,8 +270,8 @@ func TestRootRefusesPerTreeApplicationsWhenHydrating(t *testing.T) {
 	}
 }
 
-// TestRootDefaultsToBaseAndHead pins the bare invocation: base/ and head/ in
-// the working directory, each with applications.yaml.
+// TestRootDefaultsToBaseAndHead checks the default paths: base/ and head/
+// in the working directory, each with applications.yaml.
 func TestRootDefaultsToBaseAndHead(t *testing.T) {
 	dir := t.TempDir()
 	for side, replicas := range map[string]string{"base": "1", "head": "2"} {
@@ -300,7 +302,7 @@ func TestRootDefaultsToBaseAndHead(t *testing.T) {
 	}
 }
 
-// TestDeprecatedFlagsStillWork pins that the 1.0 names keep working.
+// TestDeprecatedFlagsStillWork checks that the 1.0 names still work.
 func TestDeprecatedFlagsStillWork(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "base", "app", "Kind", "x.yaml"), "kind: Kind\nmetadata:\n  name: x\n")

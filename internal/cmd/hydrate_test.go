@@ -54,9 +54,10 @@ func writeFixture(t *testing.T, dir string) string {
 	return applications
 }
 
-// writeChartCheckout writes a checkout at root whose one application, web,
-// is a chart that takes replicas from $values/, a file in the checkout, and
-// tag from $versions/, a file in the releases repository.
+// writeChartCheckout writes a checkout at root with one application, web.
+// It is a chart that takes replicas from a $values/ file, which is in the
+// checkout, and tag from a $versions/ file, which is in the releases
+// repository.
 func writeChartCheckout(t *testing.T, root, replicas string) {
 	t.Helper()
 	writeFile(t, filepath.Join(root, "charts", "web", "Chart.yaml"), "apiVersion: v2\nname: web\nversion: 0.1.0\n")
@@ -114,7 +115,7 @@ func TestHydrateWritesManifestTree(t *testing.T) {
 	}
 }
 
-// TestHydrateSkipUnrenderableFlag pins that a source ArgoCD would refuse
+// TestHydrateSkipUnrenderableFlag checks that a source ArgoCD would reject
 // fails the command, and that --skip-unrenderable renders the other
 // applications instead.
 func TestHydrateSkipUnrenderableFlag(t *testing.T) {
@@ -157,9 +158,10 @@ func TestHydrateRefusesUnsupportedKustomizeBuildOptions(t *testing.T) {
 	}
 }
 
-// TestHydrateRefRepoFlag pins that hydrate takes --ref-repo: a $<ref>/
-// value file from another repository is read from the directory given, and
-// a value that cannot be used fails the command, naming the flag.
+// TestHydrateRefRepoFlag checks that hydrate takes --ref-repo: a $<ref>/
+// value file from another repository is read from the given directory, and
+// a value that cannot be used fails the command with an error that mentions
+// the flag.
 func TestHydrateRefRepoFlag(t *testing.T) {
 	dir := t.TempDir()
 	checkout, releases := filepath.Join(dir, "checkout"), filepath.Join(dir, "releases")
@@ -184,9 +186,9 @@ func TestHydrateRefRepoFlag(t *testing.T) {
 	}
 }
 
-// TestOptionsRefuseRepoURLAsRefRepo pins that --repo-url and --ref-repo
-// cannot name one repository, under any of its URLs: it is either the
-// checkout's or another one.
+// TestOptionsRefuseRepoURLAsRefRepo checks that --repo-url and --ref-repo
+// cannot be given the same repository, under any of its URLs. A repository
+// is either the checkout's or another one.
 func TestOptionsRefuseRepoURLAsRefRepo(t *testing.T) {
 	const releases = "https://github.com/example/releases"
 	refRepo := releases + "=" + t.TempDir()
@@ -220,9 +222,9 @@ func TestOptionsRefuseRepoURLAsRefRepo(t *testing.T) {
 	}
 }
 
-// TestGroupByName pins that Applications sharing a name, which share a
-// directory, are grouped to be rendered one after another, and that the
-// groups and the Applications in each keep the order of the file.
+// TestGroupByName checks that Applications with the same name, which share
+// a directory, are grouped so that they are rendered one after another, and
+// that the groups and the Applications in each keep the order of the file.
 func TestGroupByName(t *testing.T) {
 	app := func(name, path string) application.Application {
 		var a application.Application
@@ -244,7 +246,7 @@ func TestGroupByName(t *testing.T) {
 	}
 }
 
-// TestAPIVersionsFlag pins that --api-versions may be repeated, may hold
+// TestAPIVersionsFlag checks that --api-versions may be repeated, may hold
 // several comma-separated versions, and reaches the render options.
 func TestAPIVersionsFlag(t *testing.T) {
 	var flags renderFlags
@@ -263,8 +265,8 @@ func TestAPIVersionsFlag(t *testing.T) {
 	}
 }
 
-// TestParseRefRepos pins the form of a --ref-repo value, <url>=<dir> split
-// at the first =, and what is refused.
+// TestParseRefRepos checks the form of a --ref-repo value, <url>=<dir>
+// split at the first =, and which values are rejected.
 func TestParseRefRepos(t *testing.T) {
 	dir, other := t.TempDir(), t.TempDir()
 	file, equals := filepath.Join(dir, "file"), filepath.Join(dir, "a=b")

@@ -26,9 +26,9 @@ func BenchmarkCompare(b *testing.B) {
 }
 
 // renderedTree returns the files of a rendered tree with count
-// Applications, each a Deployment, a Service and a ConfigMap, as
-// "argocd-diff hydrate" lays them out. With changed set, one Application in
-// ten has a new image tag and a new ConfigMap value.
+// Applications, each with a Deployment, a Service and a ConfigMap, in the
+// layout that "argocd-diff hydrate" writes. When changed is set, one
+// Application in ten has a new image tag and a new ConfigMap value.
 func renderedTree(count int, changed bool) map[string]string {
 	files := make(map[string]string, count*3)
 	for i := range count {

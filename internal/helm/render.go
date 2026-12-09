@@ -30,16 +30,16 @@ type RenderOptions struct {
 	KubeVersion string
 	// ValueFiles are merged in order, so that later files win.
 	ValueFiles []string
-	// Values is YAML read as one more value file after ValueFiles, as
-	// ArgoCD passes helm.values or helm.valuesObject.
+	// Values is YAML that is read as one more value file after ValueFiles,
+	// which is how ArgoCD passes helm.values or helm.valuesObject.
 	Values string
-	// Set, SetString and SetFile are name=value pairs, as the --set,
-	// --set-string and --set-file flags of `helm template` take them. They
-	// are applied after the value files, in that order.
+	// Set, SetString and SetFile are name=value pairs in the form that the
+	// --set, --set-string and --set-file flags of `helm template` take.
+	// They are applied after the value files, in that order.
 	Set, SetString, SetFile []string
-	// APIVersions are added to the Kubernetes API versions Helm knows, as
-	// `helm template --api-versions` adds them, so that a chart's
-	// .Capabilities.APIVersions.Has sees them. Each is group/version or
+	// APIVersions are added to the Kubernetes API versions that Helm knows,
+	// as `helm template --api-versions` does, so that a chart's
+	// .Capabilities.APIVersions.Has finds them. Each is group/version or
 	// group/version/Kind.
 	APIVersions []string
 	// SkipCRDs leaves out the chart's crds/ directory, as ArgoCD does for a
@@ -69,7 +69,7 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 		return "", err
 	}
 
-	// These are the settings `helm template` runs the install action with.
+	// `helm template` runs the install action with the same settings.
 	install := action.NewInstall(action.NewConfiguration())
 	install.DryRunStrategy = action.DryRunClient
 	install.Replace = true
@@ -89,9 +89,9 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 		return "", fmt.Errorf("render chart %s: unexpected release type %T", chart.Name(), released)
 	}
 
-	// Helm keeps hooks out of the release manifest. `helm template`, which
-	// ArgoCD runs, prints them after it, and ArgoCD applies them as its own
-	// hooks.
+	// Helm does not put hooks in the release manifest. `helm template`,
+	// which ArgoCD runs, prints them after the manifest, and ArgoCD applies
+	// them as its own hooks.
 	var stream strings.Builder
 	stream.WriteString(strings.TrimSpace(rel.Manifest))
 	for _, hook := range rel.Hooks {
@@ -108,9 +108,9 @@ func isTestHook(hook *release.Hook) bool {
 	return slices.Contains(hook.Events, release.HookTest)
 }
 
-// mergeValues merges the values opts sets as `helm template` does, with
-// Helm's own parser: the value files and Values in order, then the --set,
-// --set-string and --set-file pairs.
+// mergeValues merges the values that opts sets the way `helm template`
+// does, with Helm's own parser: first the value files and Values, in
+// order, then the --set, --set-string and --set-file pairs.
 func (opts RenderOptions) mergeValues() (map[string]any, error) {
 	files := opts.ValueFiles
 	if opts.Values != "" {

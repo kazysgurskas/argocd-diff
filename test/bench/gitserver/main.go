@@ -1,6 +1,6 @@
 // Command gitserver serves the bare Git repositories in a directory over
-// Git's smart HTTP protocol by running git http-backend, which refuses
-// anonymous pushes. The benchmark uses it so that an Argo CD inside a local
+// Git's smart HTTP protocol. It runs git http-backend, which rejects
+// anonymous pushes. The benchmark uses it so that the ArgoCD in a local
 // cluster can clone the generated fixture without the fixture being pushed
 // anywhere.
 package main
@@ -34,7 +34,7 @@ func main() {
 		Env: []string{
 			"GIT_PROJECT_ROOT=" + projectRoot,
 			"GIT_HTTP_EXPORT_ALL=1",
-			// Argo CD fetches a commit by its hash when the branch it
+			// ArgoCD fetches a commit by its hash when the branch it
 			// resolved isn't in its clone yet.
 			"GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=uploadpack.allowAnySHA1InWant",

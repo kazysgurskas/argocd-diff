@@ -9,13 +9,14 @@ import (
 	"testing"
 )
 
-// BenchmarkRoot times a whole run: both checkouts hydrated, diffed, and the
-// report and summary written. The checkouts hold a given number of
-// Applications, a third each of a chart pulled from a Helm repository, a
-// kustomization and a directory of manifests, and head changes one in ten.
-// The Helm repository is served from testdata/charts. Charts are kept in
-// --charts-dir between runs, as in a CI job that caches it, so the timing
-// leaves out the download.
+// BenchmarkRoot times a whole run: both checkouts are hydrated and diffed,
+// and the report and the summary are written. The checkouts hold a given
+// number of Applications. A third of them are charts pulled from a Helm
+// repository, a third are kustomizations and a third are directories of
+// manifests. Head changes one Application in ten. The Helm repository is
+// served from testdata/charts. Charts are cached in --charts-dir between
+// runs, as in a CI job that caches that directory, so the timing does not
+// include the download.
 func BenchmarkRoot(b *testing.B) {
 	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		b.Setenv(name, b.TempDir())
@@ -51,11 +52,11 @@ func BenchmarkRoot(b *testing.B) {
 }
 
 // writeBenchCheckout writes a checkout at root with count Applications for
-// BenchmarkRoot, cycling through a chart from the Helm repository at
-// repoURL, a kustomization over a shared base and a directory of
-// manifests. With changed set, one Application in ten is changed: the chart
-// moves to its next version, the kustomization to a new image tag and the
-// directory's ConfigMap to a new value.
+// BenchmarkRoot. The Applications cycle through three kinds of source: a
+// chart from the Helm repository at repoURL, a kustomization over a shared
+// base and a directory of manifests. When changed is set, one Application
+// in ten is changed: the chart moves to its next version, the kustomization
+// to a new image tag and the directory's ConfigMap to a new value.
 func writeBenchCheckout(tb testing.TB, root string, count int, repoURL string, changed bool) {
 	tb.Helper()
 	writeFile(tb, filepath.Join(root, "bases", "api", "kustomization.yaml"), "resources:\n  - deployment.yaml\n")

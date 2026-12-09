@@ -1,4 +1,4 @@
-// Package report renders a diff.Result as a self-contained HTML page: the
+// Package report renders a diff.Result as a self-contained HTML page. The
 // data is embedded as JSON and a small script builds the viewer, so a page
 // with hundreds of changed manifests stays small and renders lazily.
 package report

@@ -23,10 +23,11 @@ type Manifest struct {
 	Content string
 
 	// generated means the object has only a generateName, so the cluster
-	// names every copy of it, and Name is made up from that.
+	// gives every copy its own name. Name is then derived from the
+	// generateName.
 	generated bool
-	// withGroup and occurrence keep the paths of different objects apart,
-	// as placeManifests sets them.
+	// withGroup and occurrence give different objects different paths.
+	// placeManifests sets them.
 	withGroup  bool
 	occurrence int
 }
@@ -44,10 +45,10 @@ func (m Manifest) Group() string {
 // Path is where the manifest is written below its application's directory:
 // <namespace>/<Kind>/<name>.yaml, or <Kind>/<name>.yaml for a cluster-scoped
 // object. Characters that cannot appear in a file name are replaced with
-// "-". When objects of one application would share a path, Render sets
-// them apart: by the API group after the kind, as in
-// Certificate.cert-manager.io, when their groups differ, and otherwise by a
-// number after the name, from -2 on.
+// "-". When objects of one application would share a path, Render makes
+// their paths different. When their API groups differ, the group is added
+// after the kind, as in Certificate.cert-manager.io. Otherwise a number is
+// added after the name, starting with -2.
 func (m Manifest) Path() string {
 	kind := m.Kind
 	if m.withGroup {
@@ -60,8 +61,8 @@ func (m Manifest) Path() string {
 	return filepath.Join(fileName(m.Namespace), kind, name+".yaml")
 }
 
-// resourceKey identifies an object as ArgoCD does when it looks for one
-// that an application renders more than once.
+// resourceKey identifies an object the way ArgoCD does when it looks for
+// objects that an application renders more than once.
 type resourceKey struct {
 	group, kind, namespace, name string
 }
@@ -70,11 +71,12 @@ func (m Manifest) resourceKey() resourceKey {
 	return resourceKey{group: m.Group(), kind: m.Kind, namespace: m.Namespace, name: m.Name}
 }
 
-// placeManifests keeps one copy of each object that manifests hold more
-// than once, the last one, as ArgoCD does, and returns the manifests kept,
-// in order, each with a path of its own. It reports every object it found
-// more than once as a RepeatedResource of application. An object with only
-// a generateName is never repeated, since each copy gets its own name.
+// placeManifests keeps only the last copy of each object that appears in
+// manifests more than once, as ArgoCD does. It returns the kept manifests
+// in order, each with a path of its own. It reports every object that it
+// found more than once as a RepeatedResource of application. An object
+// with only a generateName is never repeated, because each copy gets its
+// own name.
 func placeManifests(application string, manifests []Manifest) ([]Manifest, []RepeatedResource) {
 	counts := map[resourceKey]int{}
 	last := map[resourceKey]int{}
@@ -100,11 +102,11 @@ func placeManifests(application string, manifests []Manifest) ([]Manifest, []Rep
 	return kept, repeated
 }
 
-// separatePaths gives each of manifests, all different objects, a path of
-// its own. Where several share a path and their API groups differ, the
-// ones outside the core group get the group in their path. Where several
-// still share one, the first keeps it and each other one gets the lowest
-// number from 2 that makes its path free.
+// separatePaths gives each manifest a path of its own. The manifests must
+// all be different objects. When several share a path and their API groups
+// differ, the ones outside the core group get the group in their path.
+// When several still share a path, the first keeps it, and each of the
+// others gets the lowest number from 2 up that gives it an unused path.
 func separatePaths(manifests []Manifest) {
 	byPath := map[string][]int{}
 	for i, m := range manifests {
@@ -149,15 +151,16 @@ func fileName(name string) string {
 	return unsafeFileNameChars.Replace(name)
 }
 
-// redactedValue stands in for every Secret value when there is no
-// redaction key.
+// redactedValue replaces every Secret value when there is no redaction
+// key.
 const redactedValue = "***REDACTED***"
 
-// redactedValueOf stands in for the value of one key of a Secret. With a
-// redaction key, it holds the start of an HMAC of the Secret's namespace
-// and name, the key and the value, so that between two renders made with
-// one key a changed value shows as changed and an unchanged one does not,
-// while the value itself can't be told. Without a key it is redactedValue.
+// redactedValueOf returns the text that replaces the value of one key of a
+// Secret. With a redaction key, the text holds the start of an HMAC of the
+// Secret's namespace and name, the key and the value. Between two renders
+// made with the same redaction key, a changed value then shows as changed
+// and an unchanged value does not, while the value itself cannot be read.
+// Without a redaction key, the text is redactedValue.
 func redactedValueOf(redactionKey []byte, namespace, name, key string, value any) string {
 	if len(redactionKey) == 0 {
 		return redactedValue
@@ -221,8 +224,8 @@ func parseManifests(stream string, redactionKey []byte) ([]Manifest, error) {
 }
 
 // redactSecret replaces every value under data and stringData of the
-// Secret namespace/name with what redactedValueOf makes of it, keeping the
-// keys, and returns the document re-marshalled.
+// Secret namespace/name with the result of redactedValueOf. It keeps the
+// keys and returns the re-marshalled document.
 func redactSecret(doc, namespace, name string, redactionKey []byte) (string, error) {
 	var obj map[string]any
 	if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {

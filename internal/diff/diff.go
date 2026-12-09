@@ -1,6 +1,6 @@
-// Package diff compares two trees of rendered Kubernetes manifests, as
-// argocd-diff hydrate writes them, and describes every changed file as a list of
-// hunks with per-line metadata, ready for a report.
+// Package diff compares two trees of rendered Kubernetes manifests in the
+// layout that argocd-diff hydrate writes. It describes every changed file as
+// a list of hunks with per-line metadata, ready for a report.
 package diff
 
 import (
@@ -34,11 +34,11 @@ const (
 )
 
 // Line is one line of a hunk. Base and Head are 1-based line numbers in the
-// respective file, 0 when the line does not exist there. Highlight is the
-// [start, end) range of Text, counted in Unicode code points, that differs
-// from the paired line on the other side, for modified lines whose beginning
-// and end are unchanged. Code points, not bytes, so that a viewer in any
-// language can slice the text by character.
+// respective file, or 0 when the line does not exist there. Highlight is the
+// [start, end) range of Text that differs from the paired line on the other
+// side. It is set on a modified line that shares its beginning or its end
+// with the paired line. The range is counted in Unicode code points, not
+// bytes, so that a viewer in any language can slice the text by character.
 type Line struct {
 	Type      LineType `json:"t"`
 	Base      int      `json:"b,omitempty"`
@@ -68,9 +68,9 @@ type File struct {
 	Additions int       `json:"additions"`
 	Deletions int       `json:"deletions"`
 	Hunks     []Hunk    `json:"hunks"`
-	// BaseText and HeadText carry the whole file for modified files small
-	// enough (see Options.FullTextLimit), so a viewer can expand context
-	// between hunks. Nil otherwise.
+	// BaseText and HeadText hold the whole file when the file is modified
+	// and small enough (see Options.FullTextLimit), so that a viewer can
+	// expand the context between hunks. They are nil otherwise.
 	BaseText []string `json:"base,omitempty"`
 	HeadText []string `json:"head,omitempty"`
 }
@@ -80,8 +80,8 @@ type File struct {
 type SkippedSource struct {
 	// App is the name of the Application the source belongs to.
 	App string `json:"app"`
-	// Source names the source. It is empty when the whole Application was
-	// not rendered.
+	// Source identifies the source. It is empty when the whole Application
+	// was not rendered.
 	Source string `json:"source,omitempty"`
 	// Reason says why the source was not rendered.
 	Reason string `json:"reason"`
@@ -96,7 +96,7 @@ type SkippedSource struct {
 type RepeatedResource struct {
 	// App is the name of the Application that renders the object.
 	App string `json:"app"`
-	// Path is the file the copy kept is written to, relative to the
+	// Path is the file that the kept copy is written to, relative to the
 	// Application's directory.
 	Path string `json:"path"`
 	// Count is how many times the Application renders the object.
@@ -126,8 +126,8 @@ type Options struct {
 	// Context is the number of unchanged lines kept around each change.
 	// Negative means DefaultContext.
 	Context int
-	// FullTextLimit is the largest file, in lines, whose full text is kept
-	// on modified files. Zero means never; negative means
+	// FullTextLimit is the largest size, in lines, of a modified file whose
+	// full text is kept. Zero means never; negative means
 	// DefaultFullTextLimit.
 	FullTextLimit int
 	// Applications supplies the project and destination cluster of each
@@ -154,12 +154,12 @@ func DefaultOptions() Options {
 }
 
 // Compare diffs the manifest trees at baseDir and headDir. Only .yaml and
-// .yml files take part; everything else is ignored. Files are listed in
+// .yml files are compared; everything else is ignored. Files are listed in
 // path order.
 //
-// Both trees are read into memory whole, and modified files up to
-// Options.FullTextLimit lines keep their full text in the result; manifest
-// trees are small enough for that, and the limit is the lever if one is not.
+// Both trees are read into memory whole, and modified files of up to
+// Options.FullTextLimit lines keep their full text in the result. Manifest
+// trees are small enough for that. If one is not, lower the limit.
 func Compare(baseDir, headDir string, opts Options) (*Result, error) {
 	context := opts.Context
 	if context < 0 {
@@ -361,10 +361,11 @@ func addedLines(head []string, from, to int) []Line {
 	return lines
 }
 
-// highlightPairs marks, on each deleted line and the added line at the same
-// position in the replacement, the span that changed: what is left once the
-// common prefix and suffix are removed. Offsets are in code points. Lines
-// with nothing in common, or identical lines, get no highlight.
+// highlightPairs pairs each deleted line with the added line at the same
+// position in the replacement and marks the span that changed on both. The
+// span is what is left once the common prefix and suffix are removed.
+// Offsets are in code points. Lines with nothing in common, and identical
+// lines, get no highlight.
 func highlightPairs(del, add []Line) {
 	n := len(del)
 	if len(add) < n {

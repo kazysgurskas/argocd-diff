@@ -20,41 +20,41 @@ import (
 // Options tune a render.
 type Options struct {
 	// Root is the checkout of the GitOps repository. Source paths are
-	// relative to it, and so are value files, except the $<ref>/ ones read
+	// relative to it, and so are $<ref>/ value files, except the ones read
 	// from RefRepos. Empty means the working directory.
 	Root string
-	// RepoURL is the repository the checkout is of. It tells which $<ref>/
-	// value files and which paths are in the checkout, and which belong to
-	// another repository. Empty means the repository named by the
-	// Application's ref sources that are not from RefRepos.
+	// RepoURL is the checkout's repository. It decides which $<ref>/ value
+	// files and which paths are in the checkout, and which belong to
+	// another repository. Empty means the repository that the Application's
+	// ref sources use, not counting the ref sources from RefRepos.
 	RepoURL string
-	// RefRepos maps the URL of another repository to a directory holding a
-	// checkout of it. The $<ref>/ value files that a ref source from that
-	// repository lends are read from the directory. RepoURL must not be
-	// among the keys, and no two keys may name the same repository, as
-	// application.SameRepoURL compares them.
+	// RefRepos maps the URL of another repository to a directory that holds
+	// a checkout of it. The $<ref>/ value files of a ref source from that
+	// repository are read from the directory. RepoURL must not be among the
+	// keys, and no two keys may be the same repository according to
+	// application.SameRepoURL.
 	RefRepos map[string]string
-	// Charts pulls the charts that sources name from Helm repositories.
-	// Renders that share it share its pulls.
+	// Charts pulls the charts that sources refer to from Helm repositories.
+	// Renders that use the same Charts share its pulls.
 	Charts *helm.Charts
-	// KubeVersion is the Kubernetes version charts are rendered for, as
-	// ArgoCD renders for the destination cluster's, unless a source sets
-	// its own.
+	// KubeVersion is the Kubernetes version that charts are rendered for,
+	// unless a source sets its own. ArgoCD renders for the version of the
+	// destination cluster.
 	KubeVersion string
-	// APIVersions are the API versions charts see beyond Kubernetes' own,
-	// as ArgoCD passes those the destination cluster serves, unless a
-	// source sets its own.
+	// APIVersions are the API versions that charts see in addition to the
+	// ones built into Kubernetes, unless a source sets its own. ArgoCD
+	// passes the ones that the destination cluster serves.
 	APIVersions []string
-	// RedactionKey keys the HMAC that stands in for each Secret value, so
-	// that a value changed between two renders made with one key shows as
-	// changed. Empty replaces every value with ***REDACTED***.
+	// RedactionKey is the key of the HMAC that replaces each Secret value.
+	// A value that differs between two renders made with the same key shows
+	// as changed. When it is empty, every value becomes ***REDACTED***.
 	RedactionKey []byte
 	// Kustomize carries the `kustomize build` flags for Kustomize sources.
 	Kustomize kustomize.BuildOptions
 	// SkipUnrenderable logs and skips a source instead of failing the render
-	// when ArgoCD would refuse the source, when its $<ref>/ value files
-	// cannot be placed, or when nothing says whether its path is in the
-	// checkout. A failure to render a source still fails.
+	// when ArgoCD would reject the source, when its $<ref>/ value files
+	// cannot be resolved, or when it is unknown whether its path is in the
+	// checkout. A source that fails to render still fails the render.
 	SkipUnrenderable bool
 }
 
@@ -62,29 +62,29 @@ type Options struct {
 // a failure to render it. Options.SkipUnrenderable skips the former.
 var errUnrenderable = errors.New("cannot be rendered")
 
-// checkoutRepo is what is known about the repository the checkout at
-// Options.Root is of.
+// checkoutRepo is what is known about the repository that is checked out
+// at Options.Root.
 type checkoutRepo struct {
-	// url is the repository, or empty when nothing says which it is: the
-	// Application has no ref source outside Options.RefRepos. Every path
-	// source is then read from the checkout.
+	// url is the repository. It is empty when the repository is unknown,
+	// which is when the Application has no ref source outside
+	// Options.RefRepos. Every path source is then read from the checkout.
 	url string
 	// ambiguous means the Application's ref sources outside
-	// Options.RefRepos name different repositories and none of them is
-	// values, so the checkout could be any of them. Options.RepoURL settles
-	// it.
+	// Options.RefRepos use different repositories and none of them has the
+	// ref values, so the checkout could be any of them. Setting
+	// Options.RepoURL resolves it.
 	ambiguous bool
 }
 
-// SkippedSource is a source that Render left out, in whole or in part, so
-// not everything it would render shows up.
+// SkippedSource is a source that Render skipped, in whole or in part, so
+// some of what it would render is missing.
 type SkippedSource struct {
 	// Application is the name of the Application the source belongs to.
 	Application string
-	// Source names the source, as application.Source.String does. It is
-	// empty when the whole Application was left out.
+	// Source describes the source, as application.Source.String does. It
+	// is empty when the whole Application was skipped.
 	Source string
-	// Reason says why the source was left out.
+	// Reason says why the source was skipped.
 	Reason string
 }
 
@@ -93,53 +93,55 @@ type SkippedSource struct {
 type RepeatedResource struct {
 	// Application is the name of the Application that renders the object.
 	Application string
-	// Path is where the copy kept is written below the Application's
-	// directory, with forward slashes.
+	// Path is the path of the kept copy below the Application's directory,
+	// with forward slashes.
 	Path string
 	// Count is how many times the Application renders the object.
 	Count int
 }
 
-// Rendered is what Render makes of an Application.
+// Rendered is the result of rendering an Application.
 type Rendered struct {
 	// Manifests are the objects the Application renders, in source order,
 	// each with a path of its own.
 	Manifests []Manifest
-	// Skipped are the sources Render left out.
+	// Skipped are the sources that Render skipped.
 	Skipped []SkippedSource
 	// Repeated are the objects rendered more than once.
 	Repeated []RepeatedResource
 }
 
-// Render renders every source of app into the manifests it would deploy,
-// and says which sources it left out and which objects it found more than
-// once.
+// Render renders every source of app into the manifests it would deploy.
+// It also reports which sources it skipped and which objects it found more
+// than once.
 //
-// A source that only lends its files under a ref renders nothing. A chart
-// named by chart is pulled from its Helm repository. Every other source is
-// a path in the checkout at opts.Root. The checkout belongs to one
-// repository: opts.RepoURL when set, otherwise the repository the
-// Application's ref sources name. A ref source from a repository in
-// opts.RefRepos is not counted there, since that repository is not the
-// checkout's. A path in another repository is not in the checkout, so that
-// source is left out. When the counted ref sources name different
-// repositories and none of them is values, nothing says which one the
-// checkout is, so a path source cannot be rendered until opts.RepoURL says.
+// A source that only provides files to other sources through its ref
+// renders nothing. A source that sets chart has its chart pulled from the
+// Helm repository. Every other source is a path in the checkout at
+// opts.Root. The checkout belongs to one repository: opts.RepoURL when set,
+// otherwise the repository that the Application's ref sources use. A ref
+// source from a repository in opts.RefRepos is not counted, because that
+// repository is not the checkout's. A path in another repository is not in
+// the checkout, so that source is skipped. When the counted ref sources
+// use different repositories and none of them has the ref values, the
+// checkout's repository is unknown, so a path source cannot be rendered
+// until opts.RepoURL is set.
 //
-// The kind of a path source follows ArgoCD. A helm block or a Chart.yaml
-// makes it a Helm chart. A kustomize block or a kustomization file makes it
-// a kustomization. A directory block, or nothing special, makes it a
-// directory of manifests. A plugin block makes it a plugin source, which
-// nothing renders here, so it is left out.
+// The kind of a path source is decided as in ArgoCD. A helm block or a
+// Chart.yaml makes it a Helm chart. A kustomize block or a kustomization
+// file makes it a kustomization. A directory block, or none of these,
+// makes it a directory of manifests. A plugin block makes it a plugin
+// source, which is not rendered here, so it is skipped.
 //
-// A source ArgoCD would refuse, or whose $<ref>/ value files cannot be
-// placed, fails the render. With opts.SkipUnrenderable it is left out
-// instead, and so is an Application whose sources share a ref. A failure
-// to render a source always fails.
+// A source that ArgoCD would reject, or whose $<ref>/ value files cannot
+// be resolved, fails the render. With opts.SkipUnrenderable it is skipped
+// instead, and so is an Application whose sources share a ref. A source
+// that fails to render always fails the render.
 //
-// An object rendered more than once, by one source or by several, is kept
-// once, its last copy, as ArgoCD does. Different objects that would be
-// written to one path get paths of their own, as Manifest.Path describes.
+// When an object is rendered more than once, by one source or by several,
+// only its last copy is kept, as ArgoCD does. Different objects that would
+// be written to the same path get paths of their own, as Manifest.Path
+// describes.
 func Render(app application.Application, opts Options) (Rendered, error) {
 	name := app.Metadata.Name
 	refs, err := app.RefSources()
@@ -178,14 +180,14 @@ func Render(app application.Application, opts Options) (Rendered, error) {
 }
 
 // renderSource renders one source of app. It returns an empty stream for a
-// ref-only source. For a source it leaves out, in whole or in part, it
-// returns the reason, with whatever it did render: nothing for a source
-// from another repository or a plugin source, and the other files of a
-// directory with Jsonnet files. An error that
-// wraps errUnrenderable means ArgoCD would refuse the source as it is
-// defined, that its $<ref>/ value files cannot be placed, or that nothing
-// says whether its path is in the checkout. Any other error is a failure
-// to render.
+// ref-only source. For a source that it skips, in whole or in part, it
+// returns the reason together with whatever it did render. That is nothing
+// for a source from another repository or a plugin source, and the other
+// files for a directory with Jsonnet files. An error that wraps
+// errUnrenderable means that ArgoCD would reject the source as it is
+// defined, that its $<ref>/ value files cannot be resolved, or that it is
+// unknown whether its path is in the checkout. Any other error is a
+// failure to render.
 func renderSource(source *application.Source, app application.Application, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (stream, skipped string, err error) {
 	name := app.Metadata.Name
 	if err := source.Validate(); err != nil {

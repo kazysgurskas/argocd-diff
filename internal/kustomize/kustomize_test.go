@@ -94,9 +94,9 @@ func TestRenderBuildsOverlay(t *testing.T) {
 	}
 }
 
-// TestRenderAppliesSettings pins that every kustomize setting ArgoCD
-// applies with `kustomize edit` shows in the build, and that the
-// kustomization on disk is left as it is.
+// TestRenderAppliesSettings checks that every kustomize setting that
+// ArgoCD applies with `kustomize edit` shows in the build, and that the
+// kustomization on disk is not changed.
 func TestRenderAppliesSettings(t *testing.T) {
 	root := writeExample(t)
 	base := filepath.Join(root, "base")
@@ -131,8 +131,8 @@ func TestRenderAppliesSettings(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	// Labels reach the selectors too: Deployment metadata, selector and
-	// template, Service metadata and selector.
+	// Labels are added to the selectors too: Deployment metadata, selector
+	// and template, Service metadata and selector.
 	if got := strings.Count(out, "team: web"); got != 5 {
 		t.Errorf("team: web appears %d times, want 5 (selectors included):\n%s", got, out)
 	}
@@ -194,9 +194,10 @@ func TestParseImage(t *testing.T) {
 	}
 }
 
-// TestRenderRefusesConflictsUnlessForced pins `kustomize edit add` without
-// --force: a label or annotation the kustomization already sets is refused,
-// and the force setting lets the Application's value win.
+// TestRenderRefusesConflictsUnlessForced checks the behavior of `kustomize
+// edit add` without --force: a label or annotation that the kustomization
+// already sets is rejected, and the force setting lets the Application's
+// value win.
 func TestRenderRefusesConflictsUnlessForced(t *testing.T) {
 	root := writeExample(t)
 	base := filepath.Join(root, "base")
@@ -225,17 +226,19 @@ func TestRenderRefusesConflictsUnlessForced(t *testing.T) {
 		t.Errorf("the forced annotation did not win: %v\n%s", err, out)
 	}
 
-	// A label without selectors conflicts only with such an entry.
+	// A label without selectors conflicts only with a labels entry without
+	// selectors.
 	without := &application.KustomizeSource{CommonLabels: map[string]string{"team": "web"}, LabelWithoutSelector: true}
 	if _, err := Render(base, without, BuildOptions{}); err != nil {
 		t.Errorf("a label without selectors must not conflict with commonLabels: %v", err)
 	}
 }
 
-// TestRenderIgnoresMissingComponentsWhenAsked pins ArgoCD's
-// ignoreMissingComponents: a component path that does not exist fails the
-// build unless the setting drops it, and the setting keeps a path that
-// exists without a kustomization, which fails the build as in ArgoCD.
+// TestRenderIgnoresMissingComponentsWhenAsked checks ArgoCD's
+// ignoreMissingComponents setting. A component path that does not exist
+// fails the build unless the setting is on, which skips the component. The
+// setting does not skip a path that exists without a kustomization, so
+// that still fails the build, as in ArgoCD.
 func TestRenderIgnoresMissingComponentsWhenAsked(t *testing.T) {
 	root := writeExample(t)
 	base := filepath.Join(root, "base")
@@ -259,8 +262,9 @@ func TestRenderIgnoresMissingComponentsWhenAsked(t *testing.T) {
 	}
 }
 
-// TestRenderConflictIsErrConflict pins that a refused label or annotation
-// wraps ErrConflict, so that callers can tell it from a failed build.
+// TestRenderConflictIsErrConflict checks that the error for a rejected
+// label or annotation wraps ErrConflict, so that callers can distinguish it
+// from a failed build.
 func TestRenderConflictIsErrConflict(t *testing.T) {
 	root := writeExample(t)
 	base := filepath.Join(root, "base")
@@ -273,9 +277,10 @@ func TestRenderConflictIsErrConflict(t *testing.T) {
 	}
 }
 
-// TestRenderInflatesChartsForVersions pins that with --enable-helm a
-// helmCharts entry inflates for the build's Kubernetes and API versions
-// when the kustomize block sets none, and for the block's when it does.
+// TestRenderInflatesChartsForVersions checks that with --enable-helm a
+// helmCharts entry is inflated for the build's Kubernetes and API versions
+// when the kustomize block sets none, and for the block's versions when it
+// sets them.
 func TestRenderInflatesChartsForVersions(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is not installed")
@@ -327,9 +332,9 @@ data:
 	}
 }
 
-// TestRenderLoadRestrictions pins that a file outside the kustomization's
-// directory is refused by default and allowed with LoadRestrictionsNone, as
-// `--load-restrictor` decides it.
+// TestRenderLoadRestrictions checks that a file outside the
+// kustomization's directory is rejected by default and allowed with
+// LoadRestrictionsNone, which is what `--load-restrictor` controls.
 func TestRenderLoadRestrictions(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -349,9 +354,10 @@ func TestRenderLoadRestrictions(t *testing.T) {
 	}
 }
 
-// TestRenderAppliesSettingsToRelativePath pins that the in-memory edit
-// reaches the build when the kustomization is named by a relative path, as
-// it is when source paths resolve against the working directory.
+// TestRenderAppliesSettingsToRelativePath checks that the in-memory edit
+// reaches the build when the kustomization is given by a relative path.
+// This is the case when source paths are resolved against the working
+// directory.
 func TestRenderAppliesSettingsToRelativePath(t *testing.T) {
 	root := writeExample(t)
 	t.Chdir(root)

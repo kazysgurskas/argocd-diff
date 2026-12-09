@@ -28,8 +28,8 @@ func BenchmarkRender(b *testing.B) {
 
 // modifiedResult returns a result with count modified Deployments, spread
 // over Applications of ten manifests each. Each file is 30 lines long,
-// carries its whole text, and changes one line, an image tag, with three
-// lines of context.
+// includes its full text, and has one changed line, an image tag, with
+// three lines of context.
 func modifiedResult(count int) *diff.Result {
 	result := &diff.Result{Modified: count, Additions: count, Deletions: count}
 	for i := range count {

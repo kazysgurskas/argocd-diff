@@ -16,14 +16,14 @@ import (
 )
 
 // renderChart templates the source's Helm chart as release in namespace. A
-// chart named by chart is pulled from its Helm repository. A chart at a
-// path is taken from the checkout at opts.Root. When one of its
+// source that sets chart has its chart pulled from the Helm repository. A
+// chart at a path is read from the checkout at opts.Root. When one of its
 // dependencies is missing, the chart is built in a scratch copy, so that
 // nothing is written into the checkout. Value files and file parameters
-// are resolved with refs, the Application's ref sources, and checkout, what
-// is known about the checkout's repository. The source's values,
-// valuesObject and parameters reach Helm as ArgoCD passes them to `helm
-// template`.
+// are resolved with refs, which are the Application's ref sources, and
+// with checkout, which is what is known about the checkout's repository.
+// The source's values, valuesObject and parameters are passed to Helm the
+// way ArgoCD passes them to `helm template`.
 func renderChart(source *application.Source, refs map[string]*application.Source, checkout checkoutRepo, release, namespace string, opts Options) (string, error) {
 	var chartDir, path string
 	var err error
@@ -45,8 +45,8 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	if err != nil {
 		return "", err
 	}
-	// Value files resolve against the chart in the checkout, not a scratch
-	// copy of it, since they may reach outside the chart.
+	// Value files are resolved against the chart in the checkout, not a
+	// scratch copy of it, because they may point outside the chart.
 	files, err := valueFiles(source, chartDir, refs, checkout, opts)
 	if err != nil {
 		return "", err
@@ -87,9 +87,9 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 }
 
 // valueFiles resolves the source's valueFiles entries with valueFilePath
-// and returns the files to hand to Helm, in order. Every file must exist,
-// unless the source sets ignoreMissingValueFiles, which drops a missing
-// file as ArgoCD does.
+// and returns the files to pass to Helm, in order. Every file must exist.
+// When the source sets ignoreMissingValueFiles, a missing file is dropped
+// instead, as ArgoCD does.
 func valueFiles(source *application.Source, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) ([]string, error) {
 	ignoreMissing := source.Helm != nil && source.Helm.IgnoreMissingValueFiles
 	var paths []string
@@ -110,13 +110,13 @@ func valueFiles(source *application.Source, chartDir string, refs map[string]*ap
 	return paths, nil
 }
 
-// valueFilePath places a valueFiles entry, or the path of a fileParameters
-// entry, the way ArgoCD does. An entry without a $ prefix is relative to
-// chartDir: the chart's directory in the checkout, or the pulled chart
-// itself for a chart from a Helm repository. An entry $<ref>/<file> names
-// the source in refs that lends its files under that ref, and <file> is
-// relative to the root of that source's repository, which refSourceRoot
-// finds. An error means the entry cannot be placed.
+// valueFilePath resolves a valueFiles entry, or the path of a
+// fileParameters entry, the way ArgoCD does. An entry without a $ prefix
+// is relative to chartDir. That is the chart's directory in the checkout,
+// or the pulled chart itself for a chart from a Helm repository. An entry
+// $<ref>/<file> refers to the source in refs that has that ref. Its <file>
+// is relative to the root of that source's repository, which refSourceRoot
+// finds. An error means the entry cannot be resolved.
 func valueFilePath(entry, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (string, error) {
 	if !strings.HasPrefix(entry, "$") {
 		return filepath.Join(chartDir, entry), nil
@@ -137,9 +137,10 @@ func valueFilePath(entry, chartDir string, refs map[string]*application.Source, 
 	return filepath.Join(root, rest), nil
 }
 
-// escapeSetValue escapes the commas in value, which a --set flag would
-// otherwise read as separating name=value pairs, as ArgoCD does. A comma
-// that is already escaped is kept, and a {a,b} list is left as it is.
+// escapeSetValue escapes the commas in value, as ArgoCD does. A --set flag
+// would otherwise read them as separators between name=value pairs. A
+// comma that is already escaped is kept, and a {a,b} list is left as it
+// is.
 func escapeSetValue(value string) string {
 	if strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}") {
 		return value
@@ -157,9 +158,10 @@ func escapeSetValue(value string) string {
 	return escaped.String()
 }
 
-// refSourceRoot returns the root of the repository whose files source lends
-// under its ref: the directory opts.RefRepos gives for that repository,
-// otherwise opts.Root when it is the checkout's, otherwise an error.
+// refSourceRoot returns the root of the repository whose files source
+// provides through its ref. That is the directory that opts.RefRepos has
+// for the repository. Otherwise it is opts.Root when the repository is the
+// checkout's, and an error when it is not.
 func refSourceRoot(source *application.Source, checkout checkoutRepo, opts Options) (string, error) {
 	for url, dir := range opts.RefRepos {
 		if application.SameRepoURL(url, source.RepoURL) {

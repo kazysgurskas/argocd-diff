@@ -18,8 +18,8 @@ import (
 	"github.com/kazysgurskas/argocd-diff/internal/kustomize"
 )
 
-// defaultChartsDir is where pulled charts are kept unless --charts-dir says
-// otherwise.
+// defaultChartsDir is where pulled charts are cached unless --charts-dir
+// sets another directory.
 const defaultChartsDir = "cache"
 
 // renderFlags are the flags both commands take to render Applications.
@@ -50,9 +50,9 @@ func addRenderFlags(cmd *cobra.Command, r *renderFlags) {
 		"Skip sources ArgoCD would reject, or that can't be placed in the checkout, with a warning instead of failing; plugin sources are always skipped")
 }
 
-// options turns the rendering flags into hydrate options. It refuses a
-// repository that --repo-url and --ref-repo both name, since the checkout's
-// repository cannot be another repository as well.
+// options turns the rendering flags into hydrate options. It rejects a
+// repository that is given to both --repo-url and --ref-repo, because the
+// checkout's repository cannot also be another repository.
 func (r *renderFlags) options() (hydrate.Options, error) {
 	build, err := kustomize.ParseBuildOptions(r.kustomizeBuildOptions)
 	if err != nil {
@@ -78,10 +78,11 @@ func (r *renderFlags) options() (hydrate.Options, error) {
 	}, nil
 }
 
-// parseRefRepos turns --ref-repo values, each <url>=<dir>, into the
-// directory that holds the checkout of each repository. It refuses a value
-// of another form, a <dir> that is not a directory, and a repository given
-// twice, since nothing says which of its two directories to read.
+// parseRefRepos turns --ref-repo values, each <url>=<dir>, into a map from
+// each repository to the directory that holds its checkout. It rejects a
+// value of another form, a <dir> that is not a directory, and a repository
+// given twice, because it is then unknown which of the two directories to
+// read.
 func parseRefRepos(values []string) (map[string]string, error) {
 	refRepos := make(map[string]string, len(values))
 	for _, value := range values {
@@ -165,8 +166,8 @@ func runHydrate(o *hydrateOptions) error {
 	return err
 }
 
-// renderWarnings are what hydrateTree found wrong besides failures: the
-// sources it left out and the objects rendered more than once.
+// renderWarnings are the problems hydrateTree found that are not failures:
+// the sources it skipped and the objects rendered more than once.
 type renderWarnings struct {
 	skipped  []hydrate.SkippedSource
 	repeated []hydrate.RepeatedResource
@@ -174,9 +175,10 @@ type renderWarnings struct {
 
 // hydrateTree renders every Application in the file at applications and
 // writes each manifest to out/<application>/<manifest path>. It renders
-// Applications in parallel, those with one name one after another, in
-// order, since they share a directory. It returns the Applications it read
-// and its warnings, which it also logs, in the order of the file.
+// Applications in parallel. Applications with the same name share a
+// directory, so they are rendered one after another, in order. It returns
+// the Applications it read and its warnings, in the order of the file. It
+// also logs the warnings.
 func hydrateTree(applications, out string, opts hydrate.Options) ([]application.Application, renderWarnings, error) {
 	var warnings renderWarnings
 	apps, err := application.Load(applications)

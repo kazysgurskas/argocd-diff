@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adds an empty commit to each named branch of a bare repository, so that a
-# tool that caches what it rendered by commit has to render again, as it
+# Adds an empty commit to each given branch of a bare repository. A tool
+# that caches its rendered output by commit then has to render again, as it
 # would for a new pull request:
 #
 #   ./test/bench/new-commits.sh <repo.git> <branch>...

@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// OpenTree returns a directory holding the manifest tree at path, which is
-// either a directory, returned as it is, or a zip archive, extracted into a
+// OpenTree returns a directory that holds the manifest tree at path. A
+// directory is returned as it is. A zip archive is extracted into a
 // temporary directory. cleanup removes anything OpenTree created and is safe
 // to call either way.
 func OpenTree(path string) (dir string, cleanup func(), err error) {
@@ -36,15 +36,16 @@ func OpenTree(path string) (dir string, cleanup func(), err error) {
 	return dir, cleanup, nil
 }
 
-// What an archive may unpack to. Manifest trees are far below this; the
-// budget exists so that a hostile or corrupt archive cannot fill the disk.
+// The limits on what an archive may unpack to. Manifest trees are far below
+// them. The limits exist so that a hostile or corrupt archive cannot fill
+// the disk.
 const (
 	maxZipEntries = 100_000
 	maxZipBytes   = 1 << 30
 )
 
-// extractZip unpacks archive into dest, refusing entries that would escape
-// it and stopping once the budget above is spent.
+// extractZip unpacks archive into dest. It rejects an entry that would
+// escape dest and stops with an error once the limits above are reached.
 func extractZip(archive, dest string) error {
 	r, err := zip.OpenReader(archive)
 	if err != nil {
@@ -82,8 +83,8 @@ func extractZip(archive, dest string) error {
 	return nil
 }
 
-// writeEntry copies one entry to target, at most limit bytes, and returns
-// how many it wrote.
+// writeEntry copies at most limit bytes of one entry to target and returns
+// how many bytes it wrote.
 func writeEntry(f *zip.File, target string, limit int64) (int64, error) {
 	in, err := f.Open()
 	if err != nil {

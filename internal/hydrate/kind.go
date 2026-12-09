@@ -8,11 +8,11 @@ import (
 	"github.com/kazysgurskas/argocd-diff/internal/kustomize"
 )
 
-// Kind is the type ArgoCD gives a source, which decides how it is
-// rendered. Every kind but Plugin is rendered here.
+// Kind is the type that ArgoCD gives a source. It decides how the source
+// is rendered. Every kind except Plugin is rendered here.
 type Kind int
 
-// The kinds, in ArgoCD's names.
+// The kinds, with the names that ArgoCD uses.
 const (
 	KindHelm Kind = iota + 1
 	KindDirectory
@@ -36,12 +36,12 @@ func (k Kind) String() string {
 }
 
 // sourceKind decides the kind of a valid source the way ArgoCD does. An
-// explicit helm, kustomize, directory or plugin block settles it. A source
-// that names a chart is Helm. Otherwise the files in the source's directory
+// explicit helm, kustomize, directory or plugin block decides it. A source
+// that sets chart is Helm. Otherwise the files in the source's directory
 // below root decide. A kustomization file makes it Kustomize. A Chart.yaml
-// makes it Helm. Anything else makes it a Directory. A directory that holds
-// both files is Kustomize, because ArgoCD looks at the kustomization file
-// last and lets it win.
+// makes it Helm. Anything else makes it a Directory. A directory that has
+// both files is Kustomize, because ArgoCD checks for the kustomization
+// file last and that check wins.
 func sourceKind(source *application.Source, root string) Kind {
 	switch {
 	case source.Helm != nil:

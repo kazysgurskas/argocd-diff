@@ -1,23 +1,28 @@
 # A pull request workflow for a GitOps monorepo
 
-1. works out which applications changed, so only those are rendered;
-2. renders the ArgoCD Application resources of the base and the head of the
-   pull request with the repository's app-of-apps chart;
-3. runs `argocd-diff`, which hydrates both sides and writes the HTML report
-   and the Markdown summary;
-4. validates and scans the rendered head manifests with kubeconform,
-   kube-linter and checkov;
-5. uploads the report to object storage and signs a link to it;
-6. posts the summary and the link as a pull request comment, updating the
-   same comment on later pushes.
+The workflow below runs on a pull request and does the following:
 
-The repository it comes from keeps one directory per application under
-`apps/` and `infra/`, each with an `app.yaml` that an app-of-apps Helm chart
-at the root turns into ArgoCD Application resources. The chart takes the glob
-of `app.yaml` files to render as a value, which is how step 2 renders only
-the changed applications. Adapt that step to however your repository
-produces its Applications; argocd-diff only needs the resulting YAML.
-Full reference gitops repo setup can be found at [argocd-gitops-example](https://github.com/kazysgurskas/argocd-gitops-example)
+1. Finds the applications that changed, so that only those are rendered.
+2. Renders the ArgoCD Application resources of the base and the head of the
+   pull request with the repository's app-of-apps chart.
+3. Runs `argocd-diff`, which hydrates both sides and writes the HTML report
+   and the Markdown summary.
+4. Validates and scans the rendered head manifests with kubeconform,
+   kube-linter and checkov.
+5. Uploads the report to object storage and signs a link to it.
+6. Posts the summary and the link as a pull request comment, and updates
+   the same comment on later pushes.
+
+The workflow comes from a repository that has one directory per application
+under `apps/` and `infra/`. Each directory has an `app.yaml`, and an
+app-of-apps Helm chart at the root turns these files into ArgoCD Application
+resources. The chart takes a glob of the `app.yaml` files to render as a
+value. Step 2 uses that value to render only the changed applications. Adapt
+this step to the way your repository produces its Applications. argocd-diff
+needs only the resulting YAML.
+
+For a complete GitOps repository setup, see
+[argocd-gitops-example](https://github.com/kazysgurskas/argocd-gitops-example).
 
 ```yaml
 name: validate
@@ -48,8 +53,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Only the applications the pull request touches are rendered. The
-      # changed files are reduced to their application directories.
+      # Only the applications that the pull request changes are rendered.
+      # This step turns the changed files into their application directories.
       - name: Get changed files
         id: changed-files
         uses: tj-actions/changed-files@v47
@@ -81,8 +86,8 @@ jobs:
           done
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
 
-      # Pulled charts are cached between runs. The key changes whenever any
-      # app.yaml changes, which is where chart versions live.
+      # Downloaded charts are cached between runs. Chart versions are set in
+      # the app.yaml files, so the key changes when any app.yaml changes.
       - name: Generate cache key from all app.yaml files
         id: cache-key
         run: |
@@ -97,9 +102,10 @@ jobs:
           restore-keys: |
             ${{ github.repository }}/charts-
 
-      # Private charts live in a cloud registry. Authenticate with OIDC and
-      # register the credential helper, so argocd-diff can pull them the way
-      # helm pull would. Drop these steps if all your charts are public.
+      # Private charts are in a cloud registry. Authenticate with OIDC and
+      # register the credential helper, so that argocd-diff can pull them the
+      # same way as helm pull. Remove these steps if all your charts are
+      # public.
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
@@ -120,9 +126,9 @@ jobs:
       - name: Setup argocd-diff
         uses: kazysgurskas/argocd-diff@v1.6.0
 
-      # The base and the head of the pull request, each in its own
-      # directory, each with its Application resources rendered into
-      # applications.yaml at its root, which is where argocd-diff looks.
+      # Check out the base and the head of the pull request into separate
+      # directories. Then render the Application resources of each one into
+      # applications.yaml at its root, where argocd-diff expects the file.
       - name: Checkout base
         uses: actions/checkout@v7
         with:
@@ -143,8 +149,8 @@ jobs:
             printf 'appsGlob: "{%s}"\n' "$APPS" | helm template -f - "$side" > "$side/applications.yaml"
           done
 
-      # Hydrates base/ and head/ without an ArgoCD instance and diffs the
-      # rendered manifests. The rendered trees are kept under rendered/ for
+      # Hydrate base/ and head/ without an ArgoCD instance and diff the
+      # rendered manifests. The rendered trees are saved under rendered/ for
       # the scanners below.
       - name: Render and diff manifests
         env:
@@ -190,10 +196,10 @@ jobs:
           output_format: cli
           skip_results_upload: true
 
-      # The report is one self-contained HTML file, so any static host will
-      # do. Here it goes to a private bucket and the comment links to it with
-      # a signed URL that expires. Signing needs a service account key, which
-      # is why this step authenticates again.
+      # The report is one self-contained HTML file, so any static host works.
+      # Here it is uploaded to a private bucket, and the comment links to it
+      # with a signed URL that expires. Signing needs a service account key,
+      # so this step authenticates again.
       - name: Authenticate to Google Cloud for signing
         uses: google-github-actions/auth@v3
         with:
@@ -215,8 +221,8 @@ jobs:
           echo "url=${url}" >> "$GITHUB_OUTPUT"
           echo "expires=$(date -u -d '+7 days' +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
-      # One comment per pull request, found by its marker and replaced on
-      # every push. The same text goes to the job summary.
+      # Each pull request gets one comment. It is found by its marker and
+      # replaced on every push. The same text is written to the job summary.
       - name: Compose the comment
         env:
           DIFF_URL: ${{ steps.upload.outputs.url }}
@@ -255,37 +261,40 @@ jobs:
 
 ## Notes
 
-**Pin actions by commit SHA** in a real repository. The tags above are for
-readability. The argocd-diff action then needs `with: version: v1.6.0`, since
-a SHA says nothing about the release to install.
+**Pin actions by commit SHA** in a real repository. The example uses tags
+because they are easier to read. When the argocd-diff action is pinned to a
+SHA, it also needs `with: version: v1.6.0`, because a SHA doesn't tell the
+action which release to install.
 
-**Rendering only the changed applications** keeps a run short on a
-repository with hundreds of applications, and makes the summary table speak
-about what the pull request touched. The price is the "Get changed apps"
-step, which also refuses paths with unexpected characters because its output
-is spliced into a Helm value. If your repository is small, render everything
-and let argocd-diff report no changes for the rest.
+**Rendering only the changed applications** keeps a run short in a
+repository with hundreds of applications. The summary table then lists only
+what the pull request changed. The cost is the "Get changed apps" step. Its
+output is inserted into a Helm value, so the step also rejects paths with
+unexpected characters. If your repository is small, render everything.
+argocd-diff reports no changes for the applications that didn't change.
 
-**The head checkout is the merge commit.** `github.sha` on a `pull_request`
-event is the pull request merged into its base as GitHub would merge it, so
-the diff shows what merging would change, not what the branch differs by.
+**The head checkout is the merge commit.** On a `pull_request` event,
+`github.sha` is the commit that GitHub creates by merging the pull request
+into its base. The diff therefore shows what the merge would change, not
+how the branch differs from its base.
 
-**Private registries** are the only thing that needs credentials. argocd-diff
-pulls charts through the Helm SDK, so whatever works for `helm pull` works
-here: a Docker credential helper, as above, or `helm registry login`. Nothing
-talks to ArgoCD or to a cluster.
+**Private registries** are the only part that needs credentials. argocd-diff
+pulls charts with the Helm SDK, so anything that works for `helm pull` works
+here: a Docker credential helper, as in the example, or `helm registry
+login`. The workflow doesn't connect to ArgoCD or to a cluster.
 
-**The scanners read `rendered/head`**, the tree `--rendered-dir` keeps. Without
-that flag the trees go to a temporary directory and are gone when argocd-diff
-exits.
+**The scanners read `rendered/head`.** This is the tree that
+`--rendered-dir` saves. Without that flag, the trees are written to a
+temporary directory, which is deleted when argocd-diff exits.
 
-**Hosting the report.** The HTML is self-contained, so a workflow artifact
-works too and needs no cloud account: upload `manifest-diff.html` with
-`actions/upload-artifact` and link `steps.<id>.outputs.artifact-url` in the
-comment. The bucket and signed URL give reviewers a page that opens in the
-browser rather than a zip to download. The workflow in
+**Hosting the report.** The HTML file is self-contained, so a workflow
+artifact also works, and it needs no cloud account. Upload
+`manifest-diff.html` with `actions/upload-artifact` and link to
+`steps.<id>.outputs.artifact-url` in the comment. With the bucket and the
+signed URL, reviewers get a page that opens in the browser instead of a zip
+file to download. The workflow in
 [argocd-gitops-example](https://github.com/kazysgurskas/argocd-gitops-example)
-takes the artifact route.
+uses an artifact.
 
-**The comment marker** `<!-- manifest-diff-comment -->` is how later pushes
-find and replace the comment instead of adding one each time.
+**The comment marker** `<!-- manifest-diff-comment -->` lets later pushes
+find the comment and replace it, instead of adding a new comment each time.

@@ -39,9 +39,9 @@ func TestPullRefusesUnknownRepository(t *testing.T) {
 	}
 }
 
-// TestPullRefusesPathsOutsideTheCache pins that a chart name, or a
-// repository path, that would place the chart outside the charts directory
-// is refused before anything is downloaded.
+// TestPullRefusesPathsOutsideTheCache checks that a chart name or a
+// repository path that would put the chart outside the charts directory is
+// rejected before anything is downloaded.
 func TestPullRefusesPathsOutsideTheCache(t *testing.T) {
 	for _, tt := range []struct{ repoURL, name string }{
 		{"https://charts.example.com", "../web"},
@@ -122,8 +122,8 @@ func newChartRepository(t *testing.T) *chartRepository {
 	return r
 }
 
-// add packages the chart web at version, whose description is
-// description, into the repository and rewrites its index.
+// add packages the chart web at version, with the given description, into
+// the repository and rewrites the repository's index.
 func (r *chartRepository) add(version, description string) {
 	r.t.Helper()
 	dir := r.t.TempDir()
@@ -161,10 +161,10 @@ func (r *chartRepository) pulled(chartsDir, version string) (gotVersion, descrip
 	return metadata.Version, metadata.Description, path
 }
 
-// TestPullKeepsChartsByRepositoryAndVersion pins the chart cache: an exact
-// version is kept per repository and served from the cache once pulled,
-// while a range or no version is resolved on every pull and kept under the
-// version it resolves to.
+// TestPullKeepsChartsByRepositoryAndVersion checks the chart cache. An
+// exact version is stored per repository and served from the cache once it
+// is pulled. A range or no version is resolved on every pull and stored
+// under the version it resolves to.
 func TestPullKeepsChartsByRepositoryAndVersion(t *testing.T) {
 	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		t.Setenv(name, t.TempDir())
@@ -205,9 +205,9 @@ func TestPullKeepsChartsByRepositoryAndVersion(t *testing.T) {
 	}
 }
 
-// TestPullsOfOneChartAtOnceAllSucceed pins that pulls of one chart into
-// one charts directory may run at the same time: each gets the chart,
-// whichever finishes first.
+// TestPullsOfOneChartAtOnceAllSucceed checks that pulls of the same chart
+// into the same charts directory can run at the same time. Each pull gets
+// the chart, whichever finishes first.
 func TestPullsOfOneChartAtOnceAllSucceed(t *testing.T) {
 	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		t.Setenv(name, t.TempDir())
@@ -229,9 +229,9 @@ func TestPullsOfOneChartAtOnceAllSucceed(t *testing.T) {
 	}
 }
 
-// TestChartsPullsEachChartOnce pins that a Charts pulls a chart once
-// however many ask for it, at the same time or later, so that every
-// Application naming a version range gets the same chart.
+// TestChartsPullsEachChartOnce checks that a Charts pulls a chart only
+// once, however many callers ask for it, at the same time or later. This
+// way every Application that uses a version range gets the same chart.
 func TestChartsPullsEachChartOnce(t *testing.T) {
 	for _, name := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		t.Setenv(name, t.TempDir())
