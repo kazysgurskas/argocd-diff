@@ -2,6 +2,7 @@ package helm
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,7 +32,14 @@ import (
 // Nothing is written to the chart itself. A file:// dependency never
 // counts as present, because its source can change without a version bump
 // and an archive of it may be stale.
-func BuildDependencies(chartPath, scratchDir string) (string, error) {
+//
+// The chart and its file:// dependencies must be in the repository checked
+// out at repositoryRoot. Helm follows the symbolic links in a chart, so a
+// link that leads outside the repository is an error, as in ArgoCD.
+func BuildDependencies(chartPath, repositoryRoot, scratchDir string) (string, error) {
+	if err := checkLinks(chartPath, repositoryRoot); err != nil {
+		return "", fmt.Errorf("load chart %s: %w", chartPath, err)
+	}
 	c, err := loader.Load(chartPath)
 	if err != nil {
 		return "", fmt.Errorf("load chart %s: %w", chartPath, err)
@@ -44,7 +52,14 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	absRoot, err := filepath.Abs(repositoryRoot)
+	if err != nil {
+		return "", err
+	}
 	for _, dir := range localChartDirectories(absPath, c) {
+		if err := checkLinks(dir, absRoot); err != nil {
+			return "", fmt.Errorf("copy %s: %w", dir, err)
+		}
 		if err := copyDirectory(dir, scratchPath(scratchDir, dir)); err != nil {
 			return "", fmt.Errorf("copy %s: %w", dir, err)
 		}
@@ -93,6 +108,40 @@ func BuildDependencies(chartPath, scratchDir string) (string, error) {
 		return "", fmt.Errorf("build dependencies of chart %s: %w", c.Name(), err)
 	}
 	return copyPath, nil
+}
+
+// checkLinks returns an error when dir is not in the directory root, or when
+// a symbolic link in dir is absolute or leads out of root. If the target of
+// a link is missing, that is left for Helm to report.
+func checkLinks(dir, root string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return err
+	}
+	repository, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = repository.Close() }()
+	if _, err := repository.Stat(rel); err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if _, err := repository.Stat(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("symbolic link out of the repository: %w", err)
+		}
+		return nil
+	})
 }
 
 // hasMissingDependencies reports whether a dependency that the chart

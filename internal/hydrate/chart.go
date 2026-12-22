@@ -40,7 +40,7 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 			return "", err
 		}
 		defer func() { _ = os.RemoveAll(scratch) }()
-		path, err = helm.BuildDependencies(chartDir, scratch)
+		path, err = helm.BuildDependencies(chartDir, opts.Root, scratch)
 	}
 	if err != nil {
 		return "", err
