@@ -3,6 +3,7 @@
 package application
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strings"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // Application is the subset of an ArgoCD Application that hydration reads.
@@ -323,6 +326,49 @@ func (s *Source) Validate() error {
 		return errors.New("none of path, chart and ref is set")
 	}
 	return nil
+}
+
+// Merge returns a copy of the source with the YAML document override merged
+// into it as a JSON merge patch. This is how ArgoCD applies the
+// .argocd-source.yaml files of a repository. An override changes how the
+// source is rendered, but not which files it is rendered from. So repoURL,
+// chart, path and targetRevision are kept.
+func (s *Source) Merge(override []byte) (*Source, error) {
+	original, err := yaml.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var merged, exact Source
+	if err := yaml.Unmarshal(original, &merged); err != nil {
+		return nil, err
+	}
+	if original, err = k8syaml.YAMLToJSON(original); err != nil {
+		return nil, err
+	}
+	patch, err := k8syaml.YAMLToJSON(override)
+	if err != nil {
+		return nil, err
+	}
+	patched, err := jsonpatch.MergePatch(original, patch)
+	if err != nil {
+		return nil, err
+	}
+	// Like ArgoCD, this decodes JSON into a copy of the source. The JSON
+	// field names are matched in any case, because Argo CD Image Updater
+	// writes forcestring. A null in the override changes nothing.
+	if err := json.Unmarshal(patched, &merged); err != nil {
+		return nil, err
+	}
+	// JSON decodes the numbers in valuesObject as floats, which means that a
+	// large integer is passed to Helm as 1e+06. YAML keeps integers.
+	if err := yaml.Unmarshal(patched, &exact); err != nil {
+		return nil, err
+	}
+	if exact.Helm != nil && exact.Helm.ValuesObject != nil {
+		merged.Helm.ValuesObject = exact.Helm.ValuesObject
+	}
+	merged.RepoURL, merged.Chart, merged.Path, merged.TargetRevision = s.RepoURL, s.Chart, s.Path, s.TargetRevision
+	return &merged, nil
 }
 
 // IsRef reports whether the source provides its files to other sources,
