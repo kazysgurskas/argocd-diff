@@ -150,6 +150,18 @@ func TestHydrateSkipUnrenderableFlag(t *testing.T) {
 	}
 }
 
+// TestHydrateRejectsArguments checks that a file given as an argument is not
+// silently ignored in favor of the default --applications.
+func TestHydrateRejectsArguments(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "applications.yaml", "")
+	root := New()
+	root.SetArgs([]string{"hydrate", "manifests/applications.yaml"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "manifests/applications.yaml") {
+		t.Errorf("want an error with the argument, got %v", err)
+	}
+}
+
 func TestHydrateRefusesUnsupportedKustomizeBuildOptions(t *testing.T) {
 	root := New()
 	root.SetArgs([]string{"hydrate", "--applications", writeFixture(t, t.TempDir()), "--rendered-dir", t.TempDir(), "--kustomize-build-options", "--enable-alpha-plugins"})

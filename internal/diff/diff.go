@@ -127,8 +127,7 @@ type Options struct {
 	// Negative means DefaultContext.
 	Context int
 	// FullTextLimit is the largest size, in lines, of a modified file whose
-	// full text is kept. Zero means never; negative means
-	// DefaultFullTextLimit.
+	// full text is kept. Zero or less means that no full text is kept.
 	FullTextLimit int
 	// Applications supplies the project and destination cluster of each
 	// Application, by name, for the resources rendered under its directory.
@@ -164,10 +163,6 @@ func Compare(baseDir, headDir string, opts Options) (*Result, error) {
 	context := opts.Context
 	if context < 0 {
 		context = DefaultContext
-	}
-	fullTextLimit := opts.FullTextLimit
-	if fullTextLimit < 0 {
-		fullTextLimit = DefaultFullTextLimit
 	}
 
 	base, err := readTree(baseDir)
@@ -216,7 +211,7 @@ func Compare(baseDir, headDir string, opts Options) (*Result, error) {
 			bl, hl := splitLines(b), splitLines(h)
 			f.Hunks = hunks(bl, hl, context)
 			f.Resource = resourceFor(p, h, opts.Applications)
-			if fullTextLimit > 0 && len(bl) <= fullTextLimit && len(hl) <= fullTextLimit {
+			if opts.FullTextLimit > 0 && len(bl) <= opts.FullTextLimit && len(hl) <= opts.FullTextLimit {
 				f.BaseText, f.HeadText = bl, hl
 			}
 			result.Modified++
