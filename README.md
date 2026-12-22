@@ -39,7 +39,9 @@ them, and writes:
 
 - Helm charts from HTTP and OCI repositories.
 - Helm charts at a path in the repository. Their dependencies are built the
-  way `helm dependency build` builds them.
+  way `helm dependency build` builds them. When a symbolic link is used in
+  a chart, it is followed only if its target is inside the checkout. If the
+  link points to anything else, the run fails.
 - Helm hooks and CRDs. The output matches `helm template --include-crds`,
   and the `helm.skipCrds` and `helm.skipTests` settings are supported.
 - Helm values from `valueFiles`, `values`, `valuesObject`, `parameters`

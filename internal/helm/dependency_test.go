@@ -73,7 +73,7 @@ func vendorCommon(t *testing.T, commonPath, parent string) {
 
 func TestBuildDependenciesLeavesChartWithoutDependencies(t *testing.T) {
 	path := writeChart(t, `""`)
-	got, err := BuildDependencies(path, t.TempDir())
+	got, err := BuildDependencies(path, path, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestBuildDependenciesLeavesPresentDependency(t *testing.T) {
 	parent := writeParentChart(t, dir, "0.1.0", server.URL)
 	vendorCommon(t, writeCommonChart(t, dir), parent)
 
-	got, err := BuildDependencies(parent, t.TempDir())
+	got, err := BuildDependencies(parent, filepath.Dir(parent), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestBuildDependenciesLeavesPresentDependency(t *testing.T) {
 	}
 
 	writeParentChart(t, dir, "0.2.0", server.URL)
-	if _, err := BuildDependencies(parent, t.TempDir()); err == nil || hits.Load() == 0 {
+	if _, err := BuildDependencies(parent, filepath.Dir(parent), t.TempDir()); err == nil || hits.Load() == 0 {
 		t.Errorf("a dependency whose version no longer satisfies Chart.yaml must be fetched; got %v after %d requests", err, hits.Load())
 	}
 }
@@ -128,12 +128,12 @@ func TestBuildDependenciesArchivesLocalDependency(t *testing.T) {
 	parent := writeParentChart(t, dir, "0.1.0", "file://../common")
 	writeFiles(t, parent, map[string]string{".git/HEAD": "ref: refs/heads/main\n"})
 	writeFiles(t, dir, map[string]string{"shared-values.yaml": "greeting: shared\n"})
-	if err := os.Symlink(filepath.Join(dir, "shared-values.yaml"), filepath.Join(parent, "values.yaml")); err != nil {
+	if err := os.Symlink(filepath.Join("..", "shared-values.yaml"), filepath.Join(parent, "values.yaml")); err != nil {
 		t.Fatal(err)
 	}
 
 	scratch := t.TempDir()
-	got, err := BuildDependencies(parent, scratch)
+	got, err := BuildDependencies(parent, dir, scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestBuildDependenciesRebuildsLocalDependency(t *testing.T) {
 	vendorCommon(t, common, parent)
 	writeFiles(t, common, map[string]string{"templates/_name.tpl": `{{- define "common.name" -}}from-edited-common{{- end -}}`})
 
-	got, err := BuildDependencies(parent, t.TempDir())
+	got, err := BuildDependencies(parent, filepath.Dir(parent), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestBuildDependenciesDownloadsFromRepository(t *testing.T) {
 	t.Setenv("HELM_REPOSITORY_CONFIG", userConfig)
 	parent := writeParentChart(t, t.TempDir(), "0.1.0", server.URL)
 
-	withoutLock, err := BuildDependencies(parent, t.TempDir())
+	withoutLock, err := BuildDependencies(parent, filepath.Dir(parent), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestBuildDependenciesDownloadsFromRepository(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(parent, "Chart.lock"), lock, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	withLock, err := BuildDependencies(parent, t.TempDir())
+	withLock, err := BuildDependencies(parent, filepath.Dir(parent), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,54 @@ func TestBuildDependenciesDownloadsFromRepository(t *testing.T) {
 }
 
 func TestBuildDependenciesRejectsMissingChart(t *testing.T) {
-	if _, err := BuildDependencies(filepath.Join(t.TempDir(), "missing"), t.TempDir()); err == nil {
+	dir := t.TempDir()
+	if _, err := BuildDependencies(filepath.Join(dir, "missing"), dir, t.TempDir()); err == nil {
 		t.Error("expected an error for a path without a chart")
+	}
+}
+
+// TestBuildDependenciesRefusesFilesOutsideTheRepository checks that a chart
+// cannot read a file outside its own repository. It covers a symbolic link
+// in the chart, a link in a file:// dependency, and a file:// dependency on
+// a chart outside.
+func TestBuildDependenciesRefusesFilesOutsideTheRepository(t *testing.T) {
+	tests := []struct {
+		name       string
+		repository string
+		link       string
+		target     string
+	}{
+		{name: "link in the chart", repository: "file://../common", link: "parent/files/token", target: "../../../token"},
+		{name: "link to a directory", repository: "file://../common", link: "parent/files", target: "../.."},
+		{name: "link in a dependency", repository: "file://../common", link: "common/files/token", target: "../../../token"},
+		{name: "chart directory is a link", repository: "file://../common", link: "parent", target: "../outside"},
+		{name: "dependency outside", repository: "file://../../outside"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := filepath.Join(dir, "repo")
+			writeFiles(t, dir, map[string]string{
+				"token":              "secret",
+				"outside/Chart.yaml": "apiVersion: v2\nname: common\nversion: 0.1.0\n",
+			})
+			writeCommonChart(t, root)
+			parent := filepath.Join(root, "parent")
+			if tt.link != "parent" {
+				writeParentChart(t, root, "0.1.0", tt.repository)
+			}
+			if tt.link != "" {
+				link := filepath.Join(root, filepath.FromSlash(tt.link))
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.FromSlash(tt.target), link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := BuildDependencies(parent, root, t.TempDir()); err == nil || !strings.Contains(err.Error(), "escapes") {
+				t.Errorf("BuildDependencies() error = %v, want a path that escapes the repository", err)
+			}
+		})
 	}
 }
