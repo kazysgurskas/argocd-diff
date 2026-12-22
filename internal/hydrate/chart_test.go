@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -675,9 +676,10 @@ func TestValueFiles(t *testing.T) {
 		"charts/shared/values.yaml":    "a: 3\n",
 	})
 	chartDir := filepath.Join(root, "charts", "web")
+	chart := chartLocation{root: root, path: "charts/web"}
 	refs := map[string]*application.Source{"$values": {RepoURL: gitops, Ref: "values"}}
 	source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{"$values/apps/web/values.yaml", "values-stage.yaml", "../shared/values.yaml"}}}
-	got, err := valueFiles(source, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root})
+	got, err := valueFiles(source, chart, refs, checkoutRepo{url: gitops}, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,11 +687,11 @@ func TestValueFiles(t *testing.T) {
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("valueFiles() = %v, want %v", got, want)
 	}
-	if got, err := valueFiles(&application.Source{}, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root}); err != nil || len(got) != 0 {
+	if got, err := valueFiles(&application.Source{}, chart, refs, checkoutRepo{url: gitops}, Options{Root: root}); err != nil || len(got) != 0 {
 		t.Errorf("valueFiles() without helm = %v, %v", got, err)
 	}
 	source.Helm.ValueFiles = []string{"missing.yaml"}
-	if _, err := valueFiles(source, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root}); err == nil {
+	if _, err := valueFiles(source, chart, refs, checkoutRepo{url: gitops}, Options{Root: root}); err == nil {
 		t.Error("a missing file must be an error")
 	}
 }
@@ -792,7 +794,7 @@ func TestValueFilesFromRefRepos(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{tt.file}, IgnoreMissingValueFiles: tt.ignoreMissing}}
-			got, err := valueFiles(source, filepath.Join(root, "charts", "web"), refs, tt.checkout, Options{Root: root, RefRepos: tt.refRepos})
+			got, err := valueFiles(source, chartLocation{root: root, path: "charts/web"}, refs, tt.checkout, Options{Root: root, RefRepos: tt.refRepos})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("valueFiles() error = %v, want %v", err, tt.wantErr)
 			}
@@ -803,6 +805,85 @@ func TestValueFilesFromRefRepos(t *testing.T) {
 				t.Errorf("valueFiles() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestValueFilePath checks where an entry is looked for, in a chart in the
+// checkout and in a pulled chart, and that an entry that leaves its
+// repository is refused. The checkout is given by its path, and as the
+// working directory.
+func TestValueFilePath(t *testing.T) {
+	parent := t.TempDir()
+	writeTree(t, parent, map[string]string{
+		"outside.yaml":                  "a: 1\n",
+		"repo/shared/values.yaml":       "a: 2\n",
+		"repo/charts/web/values.yaml":   "a: 3\n",
+		"cache/web/values-pulled.yaml":  "a: 4\n",
+		"repo/charts/web/env/prod.yaml": "a: 5\n",
+	})
+	root := filepath.Join(parent, "repo")
+	for link, target := range map[string]string{
+		"charts/web/shared.yaml": "../../shared/values.yaml",
+		"charts/web/leak.yaml":   "../../../outside.yaml",
+		"leaks":                  "..",
+	} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(root, filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(root)
+	refs := map[string]*application.Source{"$values": {RepoURL: gitops, Ref: "values"}}
+	tests := []struct {
+		name, entry string
+		pulled      bool
+		want        string // relative to the checkout or to the pulled chart
+		wantErr     string
+	}{
+		{name: "relative to the chart", entry: "env/prod.yaml", want: "charts/web/env/prod.yaml"},
+		{name: "outside the chart", entry: "../../shared/values.yaml", want: "shared/values.yaml"},
+		{name: "relative to the repository", entry: "/shared/values.yaml", want: "shared/values.yaml"},
+		{name: "relative to a pulled chart", entry: "/values-pulled.yaml", pulled: true, want: "values-pulled.yaml"},
+		{name: "a link inside the repository", entry: "shared.yaml", want: "charts/web/shared.yaml"},
+		{name: "a missing file", entry: "missing.yaml", want: "charts/web/missing.yaml"},
+		{name: "a slash after a ref", entry: "$values//shared/values.yaml", want: "shared/values.yaml"},
+		{name: "outside the repository", entry: "../../../outside.yaml", wantErr: "outside the repository"},
+		{name: "outside the repository from its root", entry: "/../outside.yaml", wantErr: "outside the repository"},
+		{name: "outside a pulled chart", entry: "../../repo/shared/values.yaml", pulled: true, wantErr: "outside the repository"},
+		{name: "outside the repository of a ref", entry: "$values/../outside.yaml", wantErr: "outside the repository"},
+		{name: "a link out of the repository", entry: "leak.yaml", wantErr: "escapes"},
+		{name: "a file below a link out of the repository", entry: "$values/leaks/outside.yaml", wantErr: "escapes"},
+		{name: "a URL", entry: "https://example.com/values.yaml", wantErr: "files at a URL are not supported"},
+	}
+	for _, tt := range tests {
+		for _, checkout := range []string{root, ""} {
+			t.Run(tt.name+" with root "+strconv.Quote(filepath.Base(checkout)), func(t *testing.T) {
+				chart := chartLocation{root: checkout, path: "charts/web"}
+				if tt.pulled {
+					chart = chartLocation{root: filepath.Join(parent, "cache", "web")}
+				}
+				got, err := valueFilePath(tt.entry, chart, refs, checkoutRepo{url: gitops}, Options{Root: checkout})
+				if tt.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+						t.Fatalf("valueFilePath() = %q, %v, want an error containing %q", got, err, tt.wantErr)
+					}
+					return
+				}
+				if want := filepath.Join(chart.root, filepath.FromSlash(tt.want)); err != nil || got != want {
+					t.Errorf("valueFilePath() = %q, %v, want %q", got, err, want)
+				}
+			})
+		}
+	}
+}
+
+// TestValueFilesRefusesGlobs checks that a glob pattern, which ArgoCD
+// expands, is an error even when missing value files are ignored.
+func TestValueFilesRefusesGlobs(t *testing.T) {
+	source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{"env/*.yaml"}, IgnoreMissingValueFiles: true}}
+	root := t.TempDir()
+	_, err := valueFiles(source, chartLocation{root: root}, nil, checkoutRepo{}, Options{Root: root})
+	if !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "glob patterns are not supported") {
+		t.Errorf("valueFiles() error = %v, want an unsupported glob", err)
 	}
 }
 

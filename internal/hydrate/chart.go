@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,11 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	}
 	// Value files are resolved against the chart in the checkout, not a
 	// scratch copy of it, because they may point outside the chart.
-	files, err := valueFiles(source, chartDir, refs, checkout, opts)
+	chart := chartLocation{root: opts.Root, path: source.Path}
+	if source.IsChart() {
+		chart = chartLocation{root: chartDir}
+	}
+	files, err := valueFiles(source, chart, refs, checkout, opts)
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +81,7 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 			}
 		}
 		for _, parameter := range settings.FileParameters {
-			file, err := valueFilePath(parameter.Path, chartDir, refs, checkout, opts)
+			file, err := valueFilePath(parameter.Path, chart, refs, checkout, opts)
 			if err != nil {
 				return "", fmt.Errorf("fileParameters entry %s %w: %w", parameter.Name, errUnrenderable, err)
 			}
@@ -86,15 +91,29 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	return helm.Render(path, render)
 }
 
+// chartLocation is where a chart is read from.
+type chartLocation struct {
+	// root is the root of the repository that the chart is in. For a chart
+	// from a Helm repository, it is the directory of the pulled chart
+	// itself.
+	root string
+	// path is the chart's directory, relative to the root.
+	path string
+}
+
 // valueFiles resolves the source's valueFiles entries with valueFilePath
 // and returns the files to pass to Helm, in order. Every file must exist.
 // When the source sets ignoreMissingValueFiles, a missing file is dropped
-// instead, as ArgoCD does.
-func valueFiles(source *application.Source, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) ([]string, error) {
+// instead, as ArgoCD does. ArgoCD expands an entry that is a glob pattern.
+// Here it is an error, so that it is not dropped as a missing file.
+func valueFiles(source *application.Source, chart chartLocation, refs map[string]*application.Source, checkout checkoutRepo, opts Options) ([]string, error) {
 	ignoreMissing := source.Helm != nil && source.Helm.IgnoreMissingValueFiles
 	var paths []string
 	for _, file := range source.ValueFiles() {
-		path, err := valueFilePath(file, chartDir, refs, checkout, opts)
+		if strings.ContainsAny(file, "*?[") {
+			return nil, fmt.Errorf("valueFiles entry %s %w: glob patterns are not supported", file, errUnrenderable)
+		}
+		path, err := valueFilePath(file, chart, refs, checkout, opts)
 		if err != nil {
 			return nil, fmt.Errorf("valueFiles entry %s %w: %w", file, errUnrenderable, err)
 		}
@@ -110,16 +129,23 @@ func valueFiles(source *application.Source, chartDir string, refs map[string]*ap
 	return paths, nil
 }
 
-// valueFilePath resolves a valueFiles entry, or the path of a
-// fileParameters entry, the way ArgoCD does. An entry without a $ prefix
-// is relative to chartDir. That is the chart's directory in the checkout,
-// or the pulled chart itself for a chart from a Helm repository. An entry
-// $<ref>/<file> refers to the source in refs that has that ref. Its <file>
-// is relative to the root of that source's repository, which refSourceRoot
-// finds. An error means the entry cannot be resolved.
-func valueFilePath(entry, chartDir string, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (string, error) {
+// valueFilePath resolves a valueFiles entry, or the path of a fileParameters
+// entry, in the same way as ArgoCD. An entry is relative to the chart's
+// directory, or to the root of the chart's repository when it starts with a
+// slash. An entry $<ref>/<file> refers to the source in refs that has that
+// ref. Its <file> is relative to the root of that source's repository, which
+// is found by refSourceRoot. An error means that the entry cannot be
+// resolved, or that it leads out of its repository, directly or through a
+// symbolic link. A file that does not exist is not considered an error here.
+func valueFilePath(entry string, chart chartLocation, refs map[string]*application.Source, checkout checkoutRepo, opts Options) (string, error) {
 	if !strings.HasPrefix(entry, "$") {
-		return filepath.Join(chartDir, entry), nil
+		if u, err := url.Parse(entry); err == nil && u.Scheme != "" {
+			return "", errors.New("files at a URL are not supported")
+		}
+		if strings.HasPrefix(entry, "/") {
+			return pathInRepository(chart.root, entry)
+		}
+		return pathInRepository(chart.root, filepath.Join(chart.path, entry))
 	}
 	ref, rest, _ := strings.Cut(entry, "/")
 	refSource, ok := refs[ref]
@@ -134,7 +160,28 @@ func valueFilePath(entry, chartDir string, refs map[string]*application.Source, 
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, rest), nil
+	return pathInRepository(root, rest)
+}
+
+// pathInRepository returns the path of the file name in the repository
+// checked out at root. The name is relative to root and can include or leave
+// out a leading slash. If the name leads out of root, an error is returned.
+// As in ArgoCD, a symbolic link on the path must not lead out of root and
+// must not be absolute.
+func pathInRepository(root, name string) (string, error) {
+	name = filepath.Join(".", name)
+	if !filepath.IsLocal(name) {
+		return "", errors.New("it is outside the repository")
+	}
+	repository, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = repository.Close() }()
+	if _, err := repository.Stat(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return filepath.Join(root, name), nil
 }
 
 // escapeSetValue escapes the commas in value, as ArgoCD does. A --set flag

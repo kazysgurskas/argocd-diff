@@ -420,6 +420,7 @@ func TestValidate(t *testing.T) {
 		"bare path":       {Path: "apps/web"},
 		"ref only":        {Ref: "values"},
 		"ref with path":   {Ref: "shared_values-1", Path: "defaults"},
+		"repository root": {Path: "."},
 	}
 	for name, s := range valid {
 		t.Run(name, func(t *testing.T) {
@@ -437,6 +438,8 @@ func TestValidate(t *testing.T) {
 		"chart with directory":   {Source{Chart: "web", Directory: &DirectorySource{}}, "chart is set on a Directory source"},
 		"chart under ref":        {Source{Chart: "web", Ref: "values"}, "lent under ref"},
 		"ref with a space":       {Source{Ref: "my values"}, "may only contain"},
+		"absolute path":          {Source{Path: "/apps/web"}, "path must be relative"},
+		"path outside":           {Source{Path: "apps/../../web"}, "stay inside it"},
 		"nothing to render":      {Source{RepoURL: "https://github.com/example/gitops"}, "none of path, chart and ref"},
 		"helm block and nothing": {Source{Helm: &HelmSource{}}, "none of path, chart and ref"},
 	}

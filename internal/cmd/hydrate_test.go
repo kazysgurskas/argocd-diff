@@ -35,10 +35,11 @@ stringData:
   token: hunter2
 `
 
-// writeFixture writes a directory-source application and returns the
-// applications file path.
+// writeFixture writes a checkout at dir with a directory-source application,
+// sets dir as the working directory, and returns the applications file path.
 func writeFixture(t *testing.T, dir string) string {
 	t.Helper()
+	t.Chdir(dir)
 	source := filepath.Join(dir, "src")
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func writeFixture(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	applications := filepath.Join(dir, "applications.yaml")
-	content := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: web.stage.c1\nspec:\n  destination:\n    namespace: shop\n  source:\n    repoURL: https://github.com/example/gitops\n    path: " + source + "\n    directory: {}\n"
+	content := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: web.stage.c1\nspec:\n  destination:\n    namespace: shop\n  source:\n    repoURL: https://github.com/example/gitops\n    path: src\n    directory: {}\n"
 	if err := os.WriteFile(applications, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -173,10 +173,13 @@ Notes:
 - **Paths:** the `path:` of a source is relative to the checkout. A `ref`
   source that also has a `path` is rendered, as in ArgoCD.
 - **Value files:** value files and the paths in `fileParameters` are
-  relative to the chart, unless they start with `$`. A `$<ref>/<file>`
-  path is relative to the root of the repository of the source with that
-  `ref`. That repository must be the checkout's repository, or one that
-  you pass with `--ref-repo`.
+  relative to the chart. A path that starts with `/` is relative to the
+  root of the chart's repository, which is the chart itself for a chart
+  from a Helm repository. A `$<ref>/<file>` path is relative to the root of
+  the repository of the source with that `ref`. That repository must be the
+  checkout's repository, or one that you pass with `--ref-repo`. A path
+  can't leave its repository, as in ArgoCD. Glob patterns and URLs aren't
+  supported.
 - **Value files from another repository:** `--ref-repo <url>=<dir>` reads
   the `$<ref>/…` files of the repository `<url>` from the directory
   `<dir>`. The same directory is used for base and head. This repository
@@ -217,6 +220,8 @@ Notes:
   - two sources with the same `ref`
   - a `$<ref>/` value file whose ref doesn't exist, or whose repository is
     neither the checkout's nor passed with `--ref-repo`
+  - a value file at a URL, or `valueFiles` with a glob pattern
+  - a source path or a value file that is outside its own repository
   - a source path or a `$<ref>/` value file that can't be resolved because
     argocd-diff can't tell which repository is checked out
   - a `kustomize:` label or annotation that the kustomization already
