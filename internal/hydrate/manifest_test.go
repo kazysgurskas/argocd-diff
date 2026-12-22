@@ -247,6 +247,8 @@ func TestManifestPath(t *testing.T) {
 		{Manifest{Kind: "Namespace", Name: "shop"}, "Namespace/shop.yaml"},
 		{Manifest{Kind: "ClusterRole", Name: "system:node"}, "ClusterRole/system-node.yaml"},
 		{Manifest{Kind: "Ingress", Name: "www.example.com", Namespace: "a b"}, "a-b/Ingress/www-example-com.yaml"},
+		{Manifest{Kind: "../../..", Name: "../up", Namespace: ".."}, "--/--------/---up.yaml"},
+		{Manifest{APIVersion: `..\../v1`, Kind: "..", Name: "up", withGroup: true}, "--...-../up.yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {

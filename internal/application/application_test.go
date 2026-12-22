@@ -390,6 +390,23 @@ func TestSourceKinds(t *testing.T) {
 	}
 }
 
+// TestApplicationValidate checks that a name that would put the rendered
+// manifests outside a directory of their own is rejected.
+func TestApplicationValidate(t *testing.T) {
+	for name, valid := range map[string]bool{
+		"web": true, "web.stage.cluster-1": true,
+		"": false, ".": false, "..": false, "../web": false, "/web": false, `..\web`: false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app Application
+			app.Metadata.Name = name
+			if err := app.Validate(); (err == nil) != valid {
+				t.Errorf("Validate() = %v, want valid = %v", err, valid)
+			}
+		})
+	}
+}
+
 // TestValidate checks which sources are rejected, with ArgoCD's reasons,
 // and that every form of source that ArgoCD accepts passes.
 func TestValidate(t *testing.T) {
