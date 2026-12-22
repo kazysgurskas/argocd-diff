@@ -175,11 +175,11 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
-func TestNamespaceDefaultsToName(t *testing.T) {
+func TestNamespaceDefaultsToDefault(t *testing.T) {
 	var app Application
 	app.Metadata.Name = "web"
-	if got := app.Namespace(); got != "web" {
-		t.Errorf("Namespace() = %q, want the application name", got)
+	if got := app.Namespace(); got != "default" {
+		t.Errorf("Namespace() = %q, want default", got)
 	}
 	app.Spec.Destination.Namespace = "shop"
 	if got := app.Namespace(); got != "shop" {

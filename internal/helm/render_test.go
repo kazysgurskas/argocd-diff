@@ -223,6 +223,30 @@ func TestRenderRejectsMalformedKubeVersion(t *testing.T) {
 	}
 }
 
+// TestRenderChecksTheValuesSchema checks that values that do not match the
+// chart's values.schema.json file fail the render, unless
+// SkipSchemaValidation is set.
+func TestRenderChecksTheValuesSchema(t *testing.T) {
+	chart := t.TempDir()
+	writeFiles(t, chart, map[string]string{
+		"Chart.yaml":               "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+		"values.schema.json":       `{"properties": {"replicas": {"type": "integer"}}}`,
+		"templates/configmap.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  replicas: {{ .Values.replicas }}\n",
+	})
+	opts := RenderOptions{Release: "rel", Namespace: "ns", KubeVersion: DefaultKubeVersion, Values: "replicas: many\n"}
+	if _, err := Render(chart, opts); err == nil || !strings.Contains(err.Error(), "schema") {
+		t.Errorf("Render() error = %v, want a schema violation", err)
+	}
+	opts.SkipSchemaValidation = true
+	out, err := Render(chart, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "replicas: many") {
+		t.Errorf("the value was not applied:\n%s", out)
+	}
+}
+
 // TestRenderIncludesHooksAndCRDs checks that the stream holds what `helm
 // template --include-crds` prints: the chart's CRDs and resources, then its
 // hooks, each headed by its source. Test hooks and CRDs are left out only
