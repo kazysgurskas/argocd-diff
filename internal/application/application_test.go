@@ -171,6 +171,44 @@ spec:
 	}
 }
 
+// TestLoadFindsApplications checks that Load reads the Applications and
+// ApplicationSets from a list, and that it does not fail on another object
+// with the same field names but different types.
+func TestLoadFindsApplications(t *testing.T) {
+	const web = "{apiVersion: argoproj.io/v1alpha1, kind: Application, metadata: {name: web}, spec: {source: {path: web}}}"
+	tests := []struct {
+		name, content string
+		want          []string
+	}{
+		{name: "a List", content: "{apiVersion: v1, kind: List, items: [" + web + ", {apiVersion: v1, kind: Namespace, metadata: {name: web}}]}", want: []string{"Application web"}},
+		{name: "an ApplicationList", content: "{apiVersion: argoproj.io/v1alpha1, kind: ApplicationList, items: [" + web + "]}", want: []string{"Application web"}},
+		{name: "an empty list", content: "{apiVersion: v1, kind: List, items: []}"},
+		{name: "an ApplicationSet", content: "{apiVersion: argoproj.io/v1alpha1, kind: ApplicationSet, metadata: {name: shops}, spec: {generators: []}}", want: []string{"ApplicationSet shops"}},
+		{name: "a spec.source of another type", content: "{apiVersion: operators.coreos.com/v1alpha1, kind: Subscription, metadata: {name: op}, spec: {source: catalog}}\n---\n" + web, want: []string{"Application web"}},
+		{name: "empty documents", content: "---\n---\n# nothing\n---\n" + web, want: []string{"Application web"}},
+		{name: "items that are not a sequence", content: "{apiVersion: example.com/v1, kind: Menu, items: {soup: 1}}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "applications.yaml")
+			if err := os.WriteFile(path, []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			apps, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, app := range apps {
+				got = append(got, app.Kind+" "+app.Metadata.Name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Load() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadMissingFile(t *testing.T) {
 	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
 		t.Error("expected an error for a missing file")

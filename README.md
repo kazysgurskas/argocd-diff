@@ -69,7 +69,8 @@ them, and writes:
 
 Plugin sources aren't rendered. They are skipped, and the report and the
 summary list them, so you can tell a source that wasn't rendered from a
-source that didn't change.
+source that didn't change. ApplicationSets aren't expanded into
+Applications, and they are listed in the same way.
 
 Private chart registries work the same way as with `helm pull`: log in
 first with `helm registry login` or a Docker credential helper.
