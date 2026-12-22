@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -295,7 +296,8 @@ var refName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // Validate rejects a source that ArgoCD rejects. That is a source that sets
 // more than one of helm, kustomize, directory and plugin, that sets chart
 // on a source of another kind, that sets both chart and ref, that sets a
-// ref ArgoCD would not accept, or that sets none of path, chart and ref.
+// ref ArgoCD would not accept, that sets a path outside the repository, or
+// that sets none of path, chart and ref.
 func (s *Source) Validate() error {
 	var kinds []string
 	if s.Helm != nil {
@@ -319,6 +321,8 @@ func (s *Source) Validate() error {
 		return errors.New("a chart cannot be lent under ref")
 	case s.Ref != "" && !refName.MatchString(s.Ref):
 		return fmt.Errorf("ref %q may only contain letters, digits, _ and -", s.Ref)
+	case s.Path != "" && !filepath.IsLocal(s.Path):
+		return errors.New("path must be relative to the repository and stay inside it")
 	case s.Path == "" && s.Chart == "" && s.Ref == "":
 		return errors.New("none of path, chart and ref is set")
 	}
