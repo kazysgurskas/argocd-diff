@@ -100,6 +100,25 @@ func TestParseManifestsRedactsSecrets(t *testing.T) {
 	}
 }
 
+// TestParseManifestsAcceptsRepeatedKeys checks that a repeated key does not
+// cause the render to fail, and that neither of its values is shown for a
+// Secret.
+func TestParseManifestsAcceptsRepeatedKeys(t *testing.T) {
+	const labels = "metadata:\n  name: web\n  labels:\n    app: web\n    app: shop\n"
+	manifests, err := parseManifests("---\napiVersion: v1\nkind: ConfigMap\n"+labels+
+		"---\napiVersion: v1\nkind: Secret\n"+labels+"stringData:\n  token: hunter2\n  token: hunter3\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifests) != 2 {
+		t.Fatalf("parsed %d manifests, want 2", len(manifests))
+	}
+	want := "---\napiVersion: v1\nkind: Secret\nmetadata:\n    labels:\n        app: shop\n    name: web\nstringData:\n    token: '***REDACTED***'\n"
+	if got := manifests[1].Content; got != want {
+		t.Errorf("secret:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // TestParseManifestsRedactsSecretsWithAKey checks the redaction with a
 // redaction key. Each value becomes a short HMAC. With the same redaction
 // key, a value shows as changed only when it changed. The same value in
@@ -146,6 +165,85 @@ func TestParseManifestsRedactsSecretsWithAKey(t *testing.T) {
 	}
 }
 
+// TestParseManifestsExpandsLists checks that a list is replaced by the
+// objects in it, as in ArgoCD, and that a Secret in a list is redacted in
+// the same way as any other Secret.
+func TestParseManifestsExpandsLists(t *testing.T) {
+	const configMap = "---\napiVersion: v1\ndata:\n  a: b\nkind: ConfigMap\nmetadata:\n  name: a\n"
+	tests := []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{
+			name: "a List without a name",
+			doc: `apiVersion: v1
+kind: List
+items:
+- {apiVersion: v1, kind: ConfigMap, metadata: {name: a}, data: {a: b}}
+- {apiVersion: v1, kind: Namespace, metadata: {name: shop}}
+`,
+			want: []string{configMap, "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: shop\n"},
+		},
+		{
+			name: "a Secret in a List with a name",
+			doc: `apiVersion: v1
+kind: List
+metadata: {name: secrets}
+items:
+- {apiVersion: v1, kind: Secret, metadata: {name: s}, stringData: {password: hunter2}}
+`,
+			want: []string{"---\napiVersion: v1\nkind: Secret\nmetadata:\n    name: s\nstringData:\n    password: '***REDACTED***'\n"},
+		},
+		{
+			name: "a list of one kind",
+			doc:  "{apiVersion: v1, kind: ConfigMapList, items: [{apiVersion: v1, kind: ConfigMap, metadata: {name: a}, data: {a: b}}]}",
+			want: []string{configMap},
+		},
+		{
+			name: "a list in a list",
+			doc:  "{kind: List, items: [{kind: List, items: [{apiVersion: v1, kind: ConfigMap, metadata: {name: a}, data: {a: b}}]}]}",
+			want: []string{configMap},
+		},
+		{
+			name: "an anchor in another item, and an integer that a float would round",
+			doc: `kind: List
+items:
+- {apiVersion: example.com/v1, kind: Widget, metadata: &meta {name: a}, id: 9007199254740993}
+- {apiVersion: v1, kind: ConfigMap, metadata: *meta, data: {a: b}}
+`,
+			want: []string{"---\napiVersion: example.com/v1\nid: 9007199254740993\nkind: Widget\nmetadata:\n  name: a\n", configMap},
+		},
+		{name: "an empty list", doc: "{kind: List, items: []}"},
+		{
+			name: "an object whose items are not a sequence",
+			doc:  "{apiVersion: example.com/v1, kind: Menu, metadata: {name: lunch}, items: {soup: 1}}",
+			want: []string{"---\n{apiVersion: example.com/v1, kind: Menu, metadata: {name: lunch}, items: {soup: 1}}\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manifests, err := parseManifests(tt.doc, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range manifests {
+				got = append(got, m.Content)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseManifestsRejectsBadListItem(t *testing.T) {
+	if _, err := parseManifests("{kind: List, items: [text]}", nil); err == nil {
+		t.Error("expected an error for a list item that is not an object")
+	}
+}
+
 func TestParseManifestsRejectsBadYAML(t *testing.T) {
 	if _, err := parseManifests("---\nkind: [\n", nil); err == nil {
 		t.Error("expected a parse error")
@@ -168,6 +266,8 @@ func TestManifestPath(t *testing.T) {
 		{Manifest{Kind: "Namespace", Name: "shop"}, "Namespace/shop.yaml"},
 		{Manifest{Kind: "ClusterRole", Name: "system:node"}, "ClusterRole/system-node.yaml"},
 		{Manifest{Kind: "Ingress", Name: "www.example.com", Namespace: "a b"}, "a-b/Ingress/www-example-com.yaml"},
+		{Manifest{Kind: "../../..", Name: "../up", Namespace: ".."}, "--/--------/---up.yaml"},
+		{Manifest{APIVersion: `..\../v1`, Kind: "..", Name: "up", withGroup: true}, "--...-../up.yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {

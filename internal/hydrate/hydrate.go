@@ -8,7 +8,10 @@ package hydrate
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -210,6 +213,11 @@ func renderSource(source *application.Source, app application.Application, refs 
 			return "", "its repository is not the checkout's, " + checkout.url, nil
 		}
 	}
+	if !source.IsChart() {
+		if source, err = withOverrides(source, name, opts.Root); err != nil {
+			return "", "", err
+		}
+	}
 	switch kind := sourceKind(source, opts.Root); kind {
 	case KindHelm:
 		stream, err = renderChart(source, refs, checkout, source.ReleaseName(name), app.Namespace(), opts)
@@ -232,4 +240,37 @@ func renderSource(source *application.Source, app application.Application, refs 
 	default:
 		return "", kind.String() + " sources are not rendered", nil
 	}
+}
+
+// withOverrides returns source with the overrides from its directory in the
+// repository checked out at root. As in ArgoCD, .argocd-source.yaml applies
+// to all Applications that use the directory. After it,
+// .argocd-source-<application>.yaml is merged, which applies to a single
+// Application.
+func withOverrides(source *application.Source, name, root string) (*application.Source, error) {
+	checkout, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = checkout.Close() }()
+	for _, file := range []string{".argocd-source.yaml", ".argocd-source-" + name + ".yaml"} {
+		path := filepath.Join(source.Path, file)
+		override, err := checkout.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("merging source overrides", "application", name, "file", path)
+		merged, err := source.Merge(override)
+		if err != nil {
+			return nil, fmt.Errorf("source %s path %q %w: merge %s: %w", source.RepoURL, source.Path, errUnrenderable, path, err)
+		}
+		source = merged
+	}
+	if err := source.Validate(); err != nil {
+		return nil, fmt.Errorf("source %s path %q %w: %w", source.RepoURL, source.Path, errUnrenderable, err)
+	}
+	return source, nil
 }

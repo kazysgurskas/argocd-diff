@@ -39,9 +39,12 @@ them, and writes:
 
 - Helm charts from HTTP and OCI repositories.
 - Helm charts at a path in the repository. Their dependencies are built the
-  way `helm dependency build` builds them.
+  way `helm dependency build` builds them. When a symbolic link is used in
+  a chart, it is followed only if its target is inside the checkout. If the
+  link points to anything else, the run fails.
 - Helm hooks and CRDs. The output matches `helm template --include-crds`,
-  and the `helm.skipCrds` and `helm.skipTests` settings are supported.
+  and the `helm.skipCrds`, `helm.skipTests` and
+  `helm.skipSchemaValidation` settings are supported.
 - Helm values from `valueFiles`, `values`, `valuesObject`, `parameters`
   and `fileParameters`. They are applied in the same order as ArgoCD passes
   them to `helm template`. Build environment variables in parameters, such
@@ -59,6 +62,10 @@ them, and writes:
   `patches` and `components`.
 - Single-source and multi-source Applications, including `$<ref>/…` value
   files from a `ref` source.
+- Source overrides in the `.argocd-source.yaml` and
+  `.argocd-source-<application>.yaml` files of the repository. Argo CD
+  Image Updater can write these files. They are read from the directory of
+  a source with a `path`.
 
 Plugin sources aren't rendered. They are skipped, and the report and the
 summary list them, so you can tell a source that wasn't rendered from a
@@ -170,14 +177,18 @@ Notes:
   it, and `chart:` means Helm. Otherwise argocd-diff looks at the files in
   the path. A kustomization file means Kustomize, a `Chart.yaml` means
   Helm, and anything else is treated as plain manifests. Plugin sources are
-  skipped with a warning.
+  skipped with a warning. An Application with a `sourceHydrator` is
+  rendered from its `drySource`.
 - **Paths:** the `path:` of a source is relative to the checkout. A `ref`
   source that also has a `path` is rendered, as in ArgoCD.
 - **Value files:** value files and the paths in `fileParameters` are
-  relative to the chart, unless they start with `$`. A `$<ref>/<file>`
-  path is relative to the root of the repository of the source with that
-  `ref`. That repository must be the checkout's repository, or one that
-  you pass with `--ref-repo`.
+  relative to the chart. A path that starts with `/` is relative to the
+  root of the chart's repository, which is the chart itself for a chart
+  from a Helm repository. A `$<ref>/<file>` path is relative to the root of
+  the repository of the source with that `ref`. That repository must be the
+  checkout's repository, or one that you pass with `--ref-repo`. A path
+  can't leave its repository, as in ArgoCD. Glob patterns and URLs aren't
+  supported.
 - **Value files from another repository:** `--ref-repo <url>=<dir>` reads
   the `$<ref>/…` files of the repository `<url>` from the directory
   `<dir>`. The same directory is used for base and head. This repository
@@ -216,8 +227,11 @@ Notes:
   - `chart:` on a source that isn't Helm
   - `chart:` on a `ref` source
   - two sources with the same `ref`
+  - a source with an `.argocd-source.yaml` file that doesn't parse
   - a `$<ref>/` value file whose ref doesn't exist, or whose repository is
     neither the checkout's nor passed with `--ref-repo`
+  - a value file at a URL, or `valueFiles` with a glob pattern
+  - a source path or a value file that is outside its own repository
   - a source path or a `$<ref>/` value file that can't be resolved because
     argocd-diff can't tell which repository is checked out
   - a `kustomize:` label or annotation that the kustomization already
@@ -246,6 +260,9 @@ Notes:
   `--kube-version`, because there is no cluster to ask. If the
   `kubeVersion` constraint of a chart excludes that version, the run fails
   with an error that says so.
+- **Namespace:** charts are rendered for the namespace in `helm.namespace`.
+  If this is not set, it is the destination namespace of the Application.
+  If neither is set, it is `default`, as with `helm template`.
 - **Random values:** some charts call `randAlphaNum`, `uuidv4`, `now` or
   another function that returns a different result on every render. Those
   lines show as changed in every diff. The same charts render differently
@@ -253,6 +270,9 @@ Notes:
   in the test Pods of some charts, the file shows as deleted and added
   again. Set `helm.skipTests` to leave test hooks out. A random password in
   a Secret is redacted, but its line still shows as changed.
+- **Lists:** a list, such as an object of `kind: List`, is replaced by the
+  objects in it, as in ArgoCD. Each object gets its own file, and Secrets
+  in a list are redacted.
 - **Chart cache:** downloaded charts are stored in `--charts-dir`, by
   repository, chart and version. A chart with an exact version is
   downloaded only once. A `targetRevision` that is a range, such as

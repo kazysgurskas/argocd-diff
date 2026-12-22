@@ -3,16 +3,20 @@
 package application
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // Application is the subset of an ArgoCD Application that hydration reads.
@@ -29,9 +33,16 @@ type Application struct {
 			Name      string `yaml:"name"`
 			Namespace string `yaml:"namespace"`
 		} `yaml:"destination"`
-		Source  *Source   `yaml:"source,omitempty"`
-		Sources []*Source `yaml:"sources,omitempty"`
+		Source         *Source         `yaml:"source,omitempty"`
+		Sources        []*Source       `yaml:"sources,omitempty"`
+		SourceHydrator *SourceHydrator `yaml:"sourceHydrator,omitempty"`
 	} `yaml:"spec"`
+}
+
+// SourceHydrator holds the settings of ArgoCD's source hydrator. The
+// hydrator renders the dry source and commits the result to another branch.
+type SourceHydrator struct {
+	DrySource *Source `yaml:"drySource"`
 }
 
 // Source is one source of an Application. It is a Helm chart set by chart or
@@ -52,6 +63,7 @@ type Source struct {
 // HelmSource holds the Helm settings of a source.
 type HelmSource struct {
 	ReleaseName             string              `yaml:"releaseName,omitempty"`
+	Namespace               string              `yaml:"namespace,omitempty"`
 	ValueFiles              []string            `yaml:"valueFiles,omitempty"`
 	IgnoreMissingValueFiles bool                `yaml:"ignoreMissingValueFiles,omitempty"`
 	Values                  string              `yaml:"values,omitempty"`
@@ -60,6 +72,7 @@ type HelmSource struct {
 	FileParameters          []HelmFileParameter `yaml:"fileParameters,omitempty"`
 	SkipCRDs                bool                `yaml:"skipCrds,omitempty"`
 	SkipTests               bool                `yaml:"skipTests,omitempty"`
+	SkipSchemaValidation    bool                `yaml:"skipSchemaValidation,omitempty"`
 	KubeVersion             string              `yaml:"kubeVersion,omitempty"`
 	APIVersions             []string            `yaml:"apiVersions,omitempty"`
 }
@@ -229,22 +242,40 @@ func (app *Application) IsSet() bool {
 	return app.Kind == applicationSetKind
 }
 
+// Validate rejects an Application whose name cannot be the name of a
+// directory. The rendered manifests are written to a directory with that
+// name, so a name such as ../web would put them outside the rendered tree.
+// Kubernetes also rejects these names.
+func (app *Application) Validate() error {
+	name := app.Metadata.Name
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("application name %q is not a valid Kubernetes name", name)
+	}
+	return nil
+}
+
 // Namespace is the destination namespace, which defaults to the
-// application's name when the Application sets none.
+// namespace default when the Application sets none, as in `helm template`.
 func (app *Application) Namespace() string {
 	if app.Spec.Destination.Namespace != "" {
 		return app.Spec.Destination.Namespace
 	}
-	return app.Metadata.Name
+	return "default"
 }
 
-// Sources returns the application's sources, whether it declares one or
-// many.
+// Sources returns the application's sources. If more than one field sets
+// them, the dry source of sourceHydrator takes precedence over sources, and
+// sources take precedence over source, as in ArgoCD.
 func (app *Application) Sources() []*Source {
-	if app.Spec.Source != nil {
+	switch {
+	case app.Spec.SourceHydrator != nil && app.Spec.SourceHydrator.DrySource != nil:
+		return []*Source{app.Spec.SourceHydrator.DrySource}
+	case len(app.Spec.Sources) > 0:
+		return app.Spec.Sources
+	case app.Spec.Source != nil:
 		return []*Source{app.Spec.Source}
 	}
-	return app.Spec.Sources
+	return nil
 }
 
 // RefSources maps $<ref> to the source that has that ref, which is how
@@ -344,7 +375,8 @@ var refName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // Validate rejects a source that ArgoCD rejects. That is a source that sets
 // more than one of helm, kustomize, directory and plugin, that sets chart
 // on a source of another kind, that sets both chart and ref, that sets a
-// ref ArgoCD would not accept, or that sets none of path, chart and ref.
+// ref ArgoCD would not accept, that sets a path outside the repository, or
+// that sets none of path, chart and ref.
 func (s *Source) Validate() error {
 	var kinds []string
 	if s.Helm != nil {
@@ -368,10 +400,55 @@ func (s *Source) Validate() error {
 		return errors.New("a chart cannot be lent under ref")
 	case s.Ref != "" && !refName.MatchString(s.Ref):
 		return fmt.Errorf("ref %q may only contain letters, digits, _ and -", s.Ref)
+	case s.Path != "" && !filepath.IsLocal(s.Path):
+		return errors.New("path must be relative to the repository and stay inside it")
 	case s.Path == "" && s.Chart == "" && s.Ref == "":
 		return errors.New("none of path, chart and ref is set")
 	}
 	return nil
+}
+
+// Merge returns a copy of the source with the YAML document override merged
+// into it as a JSON merge patch. This is how ArgoCD applies the
+// .argocd-source.yaml files of a repository. An override changes how the
+// source is rendered, but not which files it is rendered from. So repoURL,
+// chart, path and targetRevision are kept.
+func (s *Source) Merge(override []byte) (*Source, error) {
+	original, err := yaml.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var merged, exact Source
+	if err := yaml.Unmarshal(original, &merged); err != nil {
+		return nil, err
+	}
+	if original, err = k8syaml.YAMLToJSON(original); err != nil {
+		return nil, err
+	}
+	patch, err := k8syaml.YAMLToJSON(override)
+	if err != nil {
+		return nil, err
+	}
+	patched, err := jsonpatch.MergePatch(original, patch)
+	if err != nil {
+		return nil, err
+	}
+	// Like ArgoCD, this decodes JSON into a copy of the source. The JSON
+	// field names are matched in any case, because Argo CD Image Updater
+	// writes forcestring. A null in the override changes nothing.
+	if err := json.Unmarshal(patched, &merged); err != nil {
+		return nil, err
+	}
+	// JSON decodes the numbers in valuesObject as floats, which means that a
+	// large integer is passed to Helm as 1e+06. YAML keeps integers.
+	if err := yaml.Unmarshal(patched, &exact); err != nil {
+		return nil, err
+	}
+	if exact.Helm != nil && exact.Helm.ValuesObject != nil {
+		merged.Helm.ValuesObject = exact.Helm.ValuesObject
+	}
+	merged.RepoURL, merged.Chart, merged.Path, merged.TargetRevision = s.RepoURL, s.Chart, s.Path, s.TargetRevision
+	return &merged, nil
 }
 
 // IsRef reports whether the source provides its files to other sources,

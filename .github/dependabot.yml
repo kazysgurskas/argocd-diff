@@ -8,6 +8,12 @@ updates:
       go:
         patterns:
           - "*"
+    ignore:
+      # From version 0.21.3 onwards, kustomize requires version 7 of the
+      # structured-merge-diff library. Helm uses the Kubernetes 0.37
+      # libraries, which need version 6. Kubernetes 0.38 uses version 7.
+      - dependency-name: sigs.k8s.io/kustomize/*
+        versions: [">=0.21.3"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

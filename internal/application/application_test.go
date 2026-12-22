@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const stream = `# Rendered by the root chart.
@@ -212,11 +215,11 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
-func TestNamespaceDefaultsToName(t *testing.T) {
+func TestNamespaceDefaultsToDefault(t *testing.T) {
 	var app Application
 	app.Metadata.Name = "web"
-	if got := app.Namespace(); got != "web" {
-		t.Errorf("Namespace() = %q, want the application name", got)
+	if got := app.Namespace(); got != "default" {
+		t.Errorf("Namespace() = %q, want default", got)
 	}
 	app.Spec.Destination.Namespace = "shop"
 	if got := app.Namespace(); got != "shop" {
@@ -224,17 +227,40 @@ func TestNamespaceDefaultsToName(t *testing.T) {
 	}
 }
 
-func TestSourcesSingleOrMany(t *testing.T) {
-	single, many := &Source{Chart: "a"}, []*Source{{Chart: "b"}, {Ref: "values"}}
-	var app Application
-	app.Spec.Source = single
-	app.Spec.Sources = many
-	if got := app.Sources(); len(got) != 1 || got[0] != single {
-		t.Errorf("a single source wins over sources: %v", got)
+// TestSources checks which field the sources come from when an Application
+// sets more than one.
+func TestSources(t *testing.T) {
+	const (
+		source         = "source: {chart: single}"
+		sources        = "sources: [{chart: first}, {chart: second}]"
+		sourceHydrator = "sourceHydrator: {drySource: {repoURL: https://github.com/example/gitops, path: dry}, syncSource: {targetBranch: rendered, path: wet}}"
+	)
+	tests := []struct {
+		name string
+		spec []string
+		want []string
+	}{
+		{name: "source", spec: []string{source}, want: []string{"chart single"}},
+		{name: "sources", spec: []string{sources}, want: []string{"chart first", "chart second"}},
+		{name: "source and sources", spec: []string{source, sources}, want: []string{"chart first", "chart second"}},
+		{name: "source and empty sources", spec: []string{source, "sources: []"}, want: []string{"chart single"}},
+		{name: "all three", spec: []string{source, sources, sourceHydrator}, want: []string{"https://github.com/example/gitops path dry"}},
+		{name: "none", spec: []string{"project: default"}},
 	}
-	app.Spec.Source = nil
-	if got := app.Sources(); len(got) != 2 || got[1] != many[1] {
-		t.Errorf("Sources() = %v, want the sources list", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var app Application
+			if err := yaml.Unmarshal([]byte("spec:\n  "+strings.Join(tt.spec, "\n  ")), &app); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, s := range app.Sources() {
+				got = append(got, s.String())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Sources() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -428,6 +454,23 @@ func TestSourceKinds(t *testing.T) {
 	}
 }
 
+// TestApplicationValidate checks that a name that would put the rendered
+// manifests outside a directory of their own is rejected.
+func TestApplicationValidate(t *testing.T) {
+	for name, valid := range map[string]bool{
+		"web": true, "web.stage.cluster-1": true,
+		"": false, ".": false, "..": false, "../web": false, "/web": false, `..\web`: false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app Application
+			app.Metadata.Name = name
+			if err := app.Validate(); (err == nil) != valid {
+				t.Errorf("Validate() = %v, want valid = %v", err, valid)
+			}
+		})
+	}
+}
+
 // TestValidate checks which sources are rejected, with ArgoCD's reasons,
 // and that every form of source that ArgoCD accepts passes.
 func TestValidate(t *testing.T) {
@@ -441,6 +484,7 @@ func TestValidate(t *testing.T) {
 		"bare path":       {Path: "apps/web"},
 		"ref only":        {Ref: "values"},
 		"ref with path":   {Ref: "shared_values-1", Path: "defaults"},
+		"repository root": {Path: "."},
 	}
 	for name, s := range valid {
 		t.Run(name, func(t *testing.T) {
@@ -458,6 +502,8 @@ func TestValidate(t *testing.T) {
 		"chart with directory":   {Source{Chart: "web", Directory: &DirectorySource{}}, "chart is set on a Directory source"},
 		"chart under ref":        {Source{Chart: "web", Ref: "values"}, "lent under ref"},
 		"ref with a space":       {Source{Ref: "my values"}, "may only contain"},
+		"absolute path":          {Source{Path: "/apps/web"}, "path must be relative"},
+		"path outside":           {Source{Path: "apps/../../web"}, "stay inside it"},
 		"nothing to render":      {Source{RepoURL: "https://github.com/example/gitops"}, "none of path, chart and ref"},
 		"helm block and nothing": {Source{Helm: &HelmSource{}}, "none of path, chart and ref"},
 	}
@@ -500,5 +546,64 @@ func TestSourceString(t *testing.T) {
 				t.Errorf("String() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestSourceMerge checks how an override changes a source. Mappings are
+// merged, lists are replaced, and field names match in any case. The fields
+// that say where the source is are kept.
+func TestSourceMerge(t *testing.T) {
+	source := Source{RepoURL: "https://github.com/example/gitops", Path: "charts/web", TargetRevision: "main", Helm: &HelmSource{
+		ReleaseName:  "web",
+		ValuesObject: map[string]any{"memory": 8388608, "image": map[string]any{"name": "web", "tag": "1.0"}},
+		Parameters:   []HelmParameter{{Name: "a", Value: "1"}, {Name: "b", Value: "2"}},
+	}}
+	tests := []struct {
+		name, override string
+		want           func(*Source)
+	}{
+		{name: "an empty override", want: func(*Source) {}},
+		{name: "a null", override: "helm: {parameters: null, valuesObject: null}", want: func(*Source) {}},
+		{
+			name:     "a list",
+			override: "helm:\n  parameters:\n  - name: image.tag\n    value: '1.10'\n    forcestring: true\n",
+			want: func(s *Source) {
+				s.Helm.Parameters = []HelmParameter{{Name: "image.tag", Value: "1.10", ForceString: true}}
+			},
+		},
+		{
+			name:     "a nested mapping",
+			override: "helm: {valuesObject: {image: {tag: '1.1'}}}",
+			want: func(s *Source) {
+				s.Helm.ValuesObject = map[string]any{"memory": 8388608, "image": map[string]any{"name": "web", "tag": "1.1"}}
+			},
+		},
+		{
+			name:     "another block",
+			override: "kustomize: {images: ['web:1.1']}",
+			want:     func(s *Source) { s.Kustomize = &KustomizeSource{Images: []string{"web:1.1"}} },
+		},
+		{
+			name:     "where the source is",
+			override: "{repoURL: https://example.com/other, chart: other, path: other, targetRevision: other}",
+			want:     func(*Source) {},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want, settings := source, *source.Helm
+			want.Helm = &settings
+			tt.want(&want)
+			got, err := source.Merge([]byte(tt.override))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(*got, want) {
+				t.Errorf("Merge() = %+v with helm %+v, want %+v with helm %+v", *got, *got.Helm, want, *want.Helm)
+			}
+		})
+	}
+	if _, err := source.Merge([]byte("helm: [")); err == nil {
+		t.Error("an override that does not parse must be an error")
 	}
 }

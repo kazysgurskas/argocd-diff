@@ -35,10 +35,11 @@ stringData:
   token: hunter2
 `
 
-// writeFixture writes a directory-source application and returns the
-// applications file path.
+// writeFixture writes a checkout at dir with a directory-source application,
+// sets dir as the working directory, and returns the applications file path.
 func writeFixture(t *testing.T, dir string) string {
 	t.Helper()
+	t.Chdir(dir)
 	source := filepath.Join(dir, "src")
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func writeFixture(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	applications := filepath.Join(dir, "applications.yaml")
-	content := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: web.stage.c1\nspec:\n  destination:\n    namespace: shop\n  source:\n    repoURL: https://github.com/example/gitops\n    path: " + source + "\n    directory: {}\n"
+	content := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: web.stage.c1\nspec:\n  destination:\n    namespace: shop\n  source:\n    repoURL: https://github.com/example/gitops\n    path: src\n    directory: {}\n"
 	if err := os.WriteFile(applications, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +148,18 @@ func TestHydrateSkipUnrenderableFlag(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "web.stage.c1", "shop", "Deployment", "web.yaml")); err != nil {
 		t.Error("the valid application was not rendered")
+	}
+}
+
+// TestHydrateRejectsArguments checks that a file given as an argument is not
+// silently ignored in favor of the default --applications.
+func TestHydrateRejectsArguments(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "applications.yaml", "")
+	root := New()
+	root.SetArgs([]string{"hydrate", "manifests/applications.yaml"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "manifests/applications.yaml") {
+		t.Errorf("want an error with the argument, got %v", err)
 	}
 }
 
@@ -308,6 +321,22 @@ func TestParseRefRepos(t *testing.T) {
 				t.Errorf("parseRefRepos() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestHydrateRejectsNameOutsideTheTree checks that an Application whose name
+// is a path writes nothing outside the rendered directory.
+func TestHydrateRejectsNameOutsideTheTree(t *testing.T) {
+	dir := t.TempDir()
+	applications := filepath.Join(dir, "applications.yaml")
+	writeFile(t, applications, "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: ../../escaped\n")
+	root := New()
+	root.SetArgs([]string{"hydrate", "--applications", applications, "--rendered-dir", filepath.Join(dir, "a", "b")})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "../../escaped") {
+		t.Errorf("want an error with the name, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escaped")); !os.IsNotExist(err) {
+		t.Errorf("a directory was created outside the rendered one: %v", err)
 	}
 }
 

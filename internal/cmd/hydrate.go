@@ -137,6 +137,7 @@ renders more than once is written once, from its last copy, as ArgoCD keeps
 it.`,
 		Example: `  argocd-diff hydrate
   argocd-diff hydrate --applications manifests/applications.yaml --rendered-dir rendered --kube-version 1.35.6`,
+		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return runHydrate(o)
 		},
@@ -241,6 +242,9 @@ func groupByName(apps []application.Application) [][]application.Application {
 // hydrateApplication renders app, logs its warnings and writes its
 // manifests to out/<application>/<manifest path>.
 func hydrateApplication(app application.Application, out string, opts hydrate.Options) (hydrate.Rendered, error) {
+	if err := app.Validate(); err != nil {
+		return hydrate.Rendered{}, err
+	}
 	name := app.Metadata.Name
 	slog.Info("hydrating application", "application", name)
 	dir := filepath.Join(out, name)

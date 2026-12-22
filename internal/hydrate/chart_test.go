@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,6 +115,36 @@ func TestRenderChartHooksAndSkips(t *testing.T) {
 	}
 }
 
+// TestRenderChartNamespace checks which namespace a chart is rendered in.
+// That is the source's helm.namespace. If it is not set, it is the
+// destination's namespace, and if neither is set, it is default.
+func TestRenderChartNamespace(t *testing.T) {
+	tests := []struct {
+		name, source, destination, want string
+	}{
+		{name: "neither set", want: "default"},
+		{name: "destination", destination: "shop", want: "shop"},
+		{name: "source and destination", source: "checkout", destination: "shop", want: "checkout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, webChart)
+			var app application.Application
+			app.Metadata.Name = "web"
+			app.Spec.Destination.Namespace = tt.destination
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{Namespace: tt.source}}
+			rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rendered.Manifests[0].Namespace; got != tt.want {
+				t.Errorf("namespace = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestRenderChartAppliesHelmSettings checks that the inline values, the
 // parameters and the file parameters of a source take precedence over its
 // value files, as in ArgoCD. A comma in a parameter is part of the value.
@@ -165,6 +196,64 @@ data:
 	app.Spec.Sources[0].Helm.FileParameters[0].Path = "$missing/config.txt"
 	if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) {
 		t.Errorf("a file parameter under an unknown ref: want an unrenderable error, got %v", err)
+	}
+}
+
+// TestRenderAppliesSourceOverrides checks that the overrides in a source's
+// directory change how it is rendered. For every Application,
+// .argocd-source.yaml is applied, then the file named after the Application.
+// The Application itself is not changed.
+func TestRenderAppliesSourceOverrides(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, webChart)
+	writeTree(t, root, map[string]string{
+		"charts/web/.argocd-source.yaml":     "helm: {parameters: [{name: greeting, value: hi}]}",
+		"charts/web/.argocd-source-web.yaml": "helm: {valuesObject: {replicas: 3}}",
+		"charts/web/.argocd-source-api.yaml": "helm: {valuesObject: {replicas: 4}, releaseName: other}",
+	})
+	source := application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ReleaseName: "shop"}}
+	for name, want := range map[string]string{
+		"web":   "name: shop\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"3\"",
+		"api":   "name: other\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"4\"",
+		"queue": "name: shop\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"1\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app application.Application
+			app.Metadata.Name = name
+			app.Spec.Destination.Namespace = "ns"
+			app.Spec.Source = &source
+			rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rendered.Manifests[0].Content; !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		})
+	}
+	if source.Helm.ReleaseName != "shop" || source.Helm.Parameters != nil {
+		t.Errorf("the source was changed to %+v", source.Helm)
+	}
+}
+
+// TestRenderRefusesBadSourceOverrides checks that an override that cannot
+// be used fails the render instead of being ignored.
+func TestRenderRefusesBadSourceOverrides(t *testing.T) {
+	for override, want := range map[string]string{
+		"helm: [":       "merge charts/web/.argocd-source.yaml",
+		"directory: {}": "multiple source types set: Helm, Directory",
+	} {
+		t.Run(override, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, webChart)
+			writeTree(t, root, map[string]string{"charts/web/.argocd-source.yaml": override})
+			var app application.Application
+			app.Metadata.Name = "web"
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{}}
+			if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), want) {
+				t.Errorf("Render() error = %v, want an unrenderable error that says %q", err, want)
+			}
+		})
 	}
 }
 
@@ -675,9 +764,10 @@ func TestValueFiles(t *testing.T) {
 		"charts/shared/values.yaml":    "a: 3\n",
 	})
 	chartDir := filepath.Join(root, "charts", "web")
+	chart := chartLocation{root: root, path: "charts/web"}
 	refs := map[string]*application.Source{"$values": {RepoURL: gitops, Ref: "values"}}
 	source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{"$values/apps/web/values.yaml", "values-stage.yaml", "../shared/values.yaml"}}}
-	got, err := valueFiles(source, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root})
+	got, err := valueFiles(source, chart, refs, checkoutRepo{url: gitops}, Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,11 +775,11 @@ func TestValueFiles(t *testing.T) {
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("valueFiles() = %v, want %v", got, want)
 	}
-	if got, err := valueFiles(&application.Source{}, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root}); err != nil || len(got) != 0 {
+	if got, err := valueFiles(&application.Source{}, chart, refs, checkoutRepo{url: gitops}, Options{Root: root}); err != nil || len(got) != 0 {
 		t.Errorf("valueFiles() without helm = %v, %v", got, err)
 	}
 	source.Helm.ValueFiles = []string{"missing.yaml"}
-	if _, err := valueFiles(source, chartDir, refs, checkoutRepo{url: gitops}, Options{Root: root}); err == nil {
+	if _, err := valueFiles(source, chart, refs, checkoutRepo{url: gitops}, Options{Root: root}); err == nil {
 		t.Error("a missing file must be an error")
 	}
 }
@@ -792,7 +882,7 @@ func TestValueFilesFromRefRepos(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{tt.file}, IgnoreMissingValueFiles: tt.ignoreMissing}}
-			got, err := valueFiles(source, filepath.Join(root, "charts", "web"), refs, tt.checkout, Options{Root: root, RefRepos: tt.refRepos})
+			got, err := valueFiles(source, chartLocation{root: root, path: "charts/web"}, refs, tt.checkout, Options{Root: root, RefRepos: tt.refRepos})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("valueFiles() error = %v, want %v", err, tt.wantErr)
 			}
@@ -803,6 +893,85 @@ func TestValueFilesFromRefRepos(t *testing.T) {
 				t.Errorf("valueFiles() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestValueFilePath checks where an entry is looked for, in a chart in the
+// checkout and in a pulled chart, and that an entry that leaves its
+// repository is refused. The checkout is given by its path, and as the
+// working directory.
+func TestValueFilePath(t *testing.T) {
+	parent := t.TempDir()
+	writeTree(t, parent, map[string]string{
+		"outside.yaml":                  "a: 1\n",
+		"repo/shared/values.yaml":       "a: 2\n",
+		"repo/charts/web/values.yaml":   "a: 3\n",
+		"cache/web/values-pulled.yaml":  "a: 4\n",
+		"repo/charts/web/env/prod.yaml": "a: 5\n",
+	})
+	root := filepath.Join(parent, "repo")
+	for link, target := range map[string]string{
+		"charts/web/shared.yaml": "../../shared/values.yaml",
+		"charts/web/leak.yaml":   "../../../outside.yaml",
+		"leaks":                  "..",
+	} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(root, filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(root)
+	refs := map[string]*application.Source{"$values": {RepoURL: gitops, Ref: "values"}}
+	tests := []struct {
+		name, entry string
+		pulled      bool
+		want        string // relative to the checkout or to the pulled chart
+		wantErr     string
+	}{
+		{name: "relative to the chart", entry: "env/prod.yaml", want: "charts/web/env/prod.yaml"},
+		{name: "outside the chart", entry: "../../shared/values.yaml", want: "shared/values.yaml"},
+		{name: "relative to the repository", entry: "/shared/values.yaml", want: "shared/values.yaml"},
+		{name: "relative to a pulled chart", entry: "/values-pulled.yaml", pulled: true, want: "values-pulled.yaml"},
+		{name: "a link inside the repository", entry: "shared.yaml", want: "charts/web/shared.yaml"},
+		{name: "a missing file", entry: "missing.yaml", want: "charts/web/missing.yaml"},
+		{name: "a slash after a ref", entry: "$values//shared/values.yaml", want: "shared/values.yaml"},
+		{name: "outside the repository", entry: "../../../outside.yaml", wantErr: "outside the repository"},
+		{name: "outside the repository from its root", entry: "/../outside.yaml", wantErr: "outside the repository"},
+		{name: "outside a pulled chart", entry: "../../repo/shared/values.yaml", pulled: true, wantErr: "outside the repository"},
+		{name: "outside the repository of a ref", entry: "$values/../outside.yaml", wantErr: "outside the repository"},
+		{name: "a link out of the repository", entry: "leak.yaml", wantErr: "escapes"},
+		{name: "a file below a link out of the repository", entry: "$values/leaks/outside.yaml", wantErr: "escapes"},
+		{name: "a URL", entry: "https://example.com/values.yaml", wantErr: "files at a URL are not supported"},
+	}
+	for _, tt := range tests {
+		for _, checkout := range []string{root, ""} {
+			t.Run(tt.name+" with root "+strconv.Quote(filepath.Base(checkout)), func(t *testing.T) {
+				chart := chartLocation{root: checkout, path: "charts/web"}
+				if tt.pulled {
+					chart = chartLocation{root: filepath.Join(parent, "cache", "web")}
+				}
+				got, err := valueFilePath(tt.entry, chart, refs, checkoutRepo{url: gitops}, Options{Root: checkout})
+				if tt.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+						t.Fatalf("valueFilePath() = %q, %v, want an error containing %q", got, err, tt.wantErr)
+					}
+					return
+				}
+				if want := filepath.Join(chart.root, filepath.FromSlash(tt.want)); err != nil || got != want {
+					t.Errorf("valueFilePath() = %q, %v, want %q", got, err, want)
+				}
+			})
+		}
+	}
+}
+
+// TestValueFilesRefusesGlobs checks that a glob pattern, which ArgoCD
+// expands, is an error even when missing value files are ignored.
+func TestValueFilesRefusesGlobs(t *testing.T) {
+	source := &application.Source{Helm: &application.HelmSource{ValueFiles: []string{"env/*.yaml"}, IgnoreMissingValueFiles: true}}
+	root := t.TempDir()
+	_, err := valueFiles(source, chartLocation{root: root}, nil, checkoutRepo{}, Options{Root: root})
+	if !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), "glob patterns are not supported") {
+		t.Errorf("valueFiles() error = %v, want an unsupported glob", err)
 	}
 }
 
