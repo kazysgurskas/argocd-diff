@@ -252,6 +252,9 @@ Notes:
   in the test Pods of some charts, the file shows as deleted and added
   again. Set `helm.skipTests` to leave test hooks out. A random password in
   a Secret is redacted, but its line still shows as changed.
+- **Lists:** a list, such as an object of `kind: List`, is replaced by the
+  objects in it, as in ArgoCD. Each object gets its own file, and Secrets
+  in a list are redacted.
 - **Chart cache:** downloaded charts are stored in `--charts-dir`, by
   repository, chart and version. A chart with an exact version is
   downloaded only once. A `targetRevision` that is a range, such as
