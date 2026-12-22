@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -137,30 +138,25 @@ func TestCompareIdentical(t *testing.T) {
 	}
 }
 
+// TestFullTextLimit checks that a modified file keeps its full text up to
+// the limit, and that a limit of zero or less keeps none.
 func TestFullTextLimit(t *testing.T) {
 	base, head := t.TempDir(), t.TempDir()
 	writeTree(t, base, map[string]string{"a/Kind/x.yaml": "kind: X\na: 1\n"})
 	writeTree(t, head, map[string]string{"a/Kind/x.yaml": "kind: X\na: 2\n"})
-	r, err := Compare(base, head, Options{Context: DefaultContext, FullTextLimit: 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Files[0].BaseText != nil {
-		t.Error("full text kept despite a zero limit")
-	}
-	r, err = Compare(base, head, Options{Context: DefaultContext, FullTextLimit: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Files[0].BaseText != nil {
-		t.Error("full text kept for a file above the limit")
-	}
-	r, err = Compare(base, head, Options{Context: DefaultContext, FullTextLimit: -1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Files[0].BaseText == nil {
-		t.Error("a negative limit should mean the default, which keeps a two-line file")
+	for _, tt := range []struct {
+		limit int
+		kept  bool
+	}{{-1, false}, {0, false}, {1, false}, {2, true}, {DefaultFullTextLimit, true}} {
+		t.Run(strconv.Itoa(tt.limit), func(t *testing.T) {
+			r, err := Compare(base, head, Options{Context: DefaultContext, FullTextLimit: tt.limit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := r.Files[0].BaseText != nil && r.Files[0].HeadText != nil; kept != tt.kept {
+				t.Errorf("full text kept = %v, want %v", kept, tt.kept)
+			}
+		})
 	}
 }
 
