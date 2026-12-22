@@ -311,6 +311,22 @@ func TestParseRefRepos(t *testing.T) {
 	}
 }
 
+// TestHydrateRejectsNameOutsideTheTree checks that an Application whose name
+// is a path writes nothing outside the rendered directory.
+func TestHydrateRejectsNameOutsideTheTree(t *testing.T) {
+	dir := t.TempDir()
+	applications := filepath.Join(dir, "applications.yaml")
+	writeFile(t, applications, "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: ../../escaped\n")
+	root := New()
+	root.SetArgs([]string{"hydrate", "--applications", applications, "--rendered-dir", filepath.Join(dir, "a", "b")})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "../../escaped") {
+		t.Errorf("want an error with the name, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escaped")); !os.IsNotExist(err) {
+		t.Errorf("a directory was created outside the rendered one: %v", err)
+	}
+}
+
 func TestHydrateMissingApplicationsFileIsAnError(t *testing.T) {
 	root := New()
 	root.SetArgs([]string{"hydrate", "--applications", filepath.Join(t.TempDir(), "missing.yaml"), "--rendered-dir", t.TempDir()})

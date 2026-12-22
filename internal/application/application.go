@@ -180,6 +180,18 @@ func Load(path string) ([]Application, error) {
 	}
 }
 
+// Validate rejects an Application whose name cannot be the name of a
+// directory. The rendered manifests are written to a directory with that
+// name, so a name such as ../web would put them outside the rendered tree.
+// Kubernetes also rejects these names.
+func (app *Application) Validate() error {
+	name := app.Metadata.Name
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("application name %q is not a valid Kubernetes name", name)
+	}
+	return nil
+}
+
 // Namespace is the destination namespace, which defaults to the
 // application's name when the Application sets none.
 func (app *Application) Namespace() string {

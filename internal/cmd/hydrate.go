@@ -241,6 +241,9 @@ func groupByName(apps []application.Application) [][]application.Application {
 // hydrateApplication renders app, logs its warnings and writes its
 // manifests to out/<application>/<manifest path>.
 func hydrateApplication(app application.Application, out string, opts hydrate.Options) (hydrate.Rendered, error) {
+	if err := app.Validate(); err != nil {
+		return hydrate.Rendered{}, err
+	}
 	name := app.Metadata.Name
 	slog.Info("hydrating application", "application", name)
 	dir := filepath.Join(out, name)

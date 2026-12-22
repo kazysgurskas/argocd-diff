@@ -50,9 +50,11 @@ func (m Manifest) Group() string {
 // after the kind, as in Certificate.cert-manager.io. Otherwise a number is
 // added after the name, starting with -2.
 func (m Manifest) Path() string {
-	kind := m.Kind
+	kind := fileName(m.Kind)
 	if m.withGroup {
-		kind += "." + m.Group()
+		// The dots of the group are kept. The kind before them stops the
+		// element from being "." or "..".
+		kind += "." + pathSeparators.Replace(m.Group())
 	}
 	name := fileName(m.Name)
 	if m.occurrence > 1 {
@@ -150,6 +152,8 @@ var unsafeFileNameChars = strings.NewReplacer(":", "-", "/", "-", "\\", "-", "."
 func fileName(name string) string {
 	return unsafeFileNameChars.Replace(name)
 }
+
+var pathSeparators = strings.NewReplacer("/", "-", "\\", "-")
 
 // redactedValue replaces every Secret value when there is no redaction
 // key.
