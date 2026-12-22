@@ -31,10 +31,14 @@ func LoadApplications(path string) (Applications, error) {
 	return IndexApplications(loaded), nil
 }
 
-// IndexApplications indexes apps by name.
+// IndexApplications indexes apps by name. It does not include
+// ApplicationSets, which can have the same name as an Application.
 func IndexApplications(apps []application.Application) Applications {
 	index := make(Applications, len(apps))
 	for _, app := range apps {
+		if app.IsSet() {
+			continue
+		}
 		index[app.Metadata.Name] = Application{Project: app.Spec.Project, Cluster: app.Spec.Destination.Name}
 	}
 	return index

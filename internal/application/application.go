@@ -16,6 +16,7 @@ import (
 )
 
 // Application is the subset of an ArgoCD Application that hydration reads.
+// It can also be an ApplicationSet, as reported by IsSet.
 type Application struct {
 	APIVersion string `yaml:"apiVersion"`
 	Kind       string `yaml:"kind"`
@@ -154,8 +155,10 @@ type KustomizeSelector struct {
 // its settings are not read.
 type PluginSource struct{}
 
-// Load reads every ArgoCD Application in the YAML stream at path. Other
-// documents in the stream are ignored.
+// Load reads every ArgoCD Application and ApplicationSet from the YAML
+// stream at path. It includes the ones in a list, such as the output of
+// `kubectl get applications -o yaml`. Other documents in the stream are
+// ignored.
 func Load(path string) ([]Application, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -166,18 +169,64 @@ func Load(path string) ([]Application, error) {
 	var applications []Application
 	decoder := yaml.NewDecoder(f)
 	for {
-		var app Application
-		err := decoder.Decode(&app)
+		var doc yaml.Node
+		err := decoder.Decode(&doc)
 		if errors.Is(err, io.EOF) {
 			return applications, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		if app.Kind == "Application" && strings.HasPrefix(app.APIVersion, "argoproj.io/") {
-			applications = append(applications, app)
+		found, err := applicationsIn(&doc)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
+		applications = append(applications, found...)
 	}
+}
+
+// applicationsIn returns the Application or ApplicationSet that object is,
+// or the ones that are items of object when it is a list. Any other object
+// is not decoded further, because its spec can have fields with the same
+// names as an Application's but different types.
+func applicationsIn(object *yaml.Node) ([]Application, error) {
+	var header struct {
+		APIVersion string    `yaml:"apiVersion"`
+		Kind       string    `yaml:"kind"`
+		Items      yaml.Node `yaml:"items"`
+	}
+	if err := object.Decode(&header); err != nil {
+		return nil, err
+	}
+	switch {
+	case header.Items.Kind == yaml.SequenceNode:
+		var applications []Application
+		for _, item := range header.Items.Content {
+			found, err := applicationsIn(item)
+			if err != nil {
+				return nil, err
+			}
+			applications = append(applications, found...)
+		}
+		return applications, nil
+	case strings.HasPrefix(header.APIVersion, "argoproj.io/") && (header.Kind == "Application" || header.Kind == applicationSetKind):
+		var app Application
+		if err := object.Decode(&app); err != nil {
+			return nil, err
+		}
+		return []Application{app}, nil
+	}
+	return nil, nil
+}
+
+// applicationSetKind is the kind of an ApplicationSet.
+const applicationSetKind = "ApplicationSet"
+
+// IsSet reports whether app is an ApplicationSet. An ApplicationSet has no
+// sources of its own. It only has a template that ArgoCD uses to generate
+// Applications.
+func (app *Application) IsSet() bool {
+	return app.Kind == applicationSetKind
 }
 
 // Namespace is the destination namespace, which defaults to the

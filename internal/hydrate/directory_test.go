@@ -280,6 +280,21 @@ func TestRenderLeavesOutPluginSources(t *testing.T) {
 	}
 }
 
+// TestRenderSkipsApplicationSet checks that an ApplicationSet is reported as
+// skipped, so that it does not look unchanged.
+func TestRenderSkipsApplicationSet(t *testing.T) {
+	app := application.Application{Kind: "ApplicationSet"}
+	app.Metadata.Name = "shops"
+	rendered, err := Render(app, Options{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SkippedSource{{Application: "shops", Reason: "it is an ApplicationSet, which is not expanded into Applications"}}
+	if !slices.Equal(rendered.Skipped, want) || len(rendered.Manifests) != 0 {
+		t.Errorf("rendered %+v, want only %+v skipped", rendered, want)
+	}
+}
+
 // TestRenderSkipsPathSourcesFromAnotherRepository checks that a path
 // source, whether a directory or a chart, from a repository other than the
 // values source's is not looked for in the checkout. It is skipped and

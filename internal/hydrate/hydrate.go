@@ -142,8 +142,14 @@ type Rendered struct {
 // only its last copy is kept, as ArgoCD does. Different objects that would
 // be written to the same path get paths of their own, as Manifest.Path
 // describes.
+//
+// An ApplicationSet is not expanded into individual Applications. It is
+// skipped.
 func Render(app application.Application, opts Options) (Rendered, error) {
 	name := app.Metadata.Name
+	if app.IsSet() {
+		return Rendered{Skipped: []SkippedSource{{Application: name, Reason: "it is an ApplicationSet, which is not expanded into Applications"}}}, nil
+	}
 	refs, err := app.RefSources()
 	if err != nil {
 		if !opts.SkipUnrenderable {

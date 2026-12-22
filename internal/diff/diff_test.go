@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
 
 func writeTree(t testing.TB, root string, files map[string]string) {
@@ -284,6 +286,17 @@ spec:
 	}
 	if _, err := LoadApplications(filepath.Join(t.TempDir(), "missing.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing file: %v", err)
+	}
+}
+
+// TestIndexApplicationsLeavesOutSets checks that an ApplicationSet does not
+// take the labels of an Application with the same name.
+func TestIndexApplicationsLeavesOutSets(t *testing.T) {
+	app, set := application.Application{Kind: "Application"}, application.Application{Kind: "ApplicationSet"}
+	app.Metadata.Name, set.Metadata.Name = "web", "web"
+	app.Spec.Project = "stage"
+	if got := IndexApplications([]application.Application{app, set}); len(got) != 1 || got["web"].Project != "stage" {
+		t.Errorf("IndexApplications() = %+v, want only the Application", got)
 	}
 }
 
