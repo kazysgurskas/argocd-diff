@@ -3,6 +3,7 @@ package hydrate
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // Manifest is one Kubernetes object rendered from an application.
@@ -176,49 +178,92 @@ func redactedValueOf(redactionKey []byte, namespace, name, key string, value any
 // documentSeparator matches the "---" that starts a YAML document.
 var documentSeparator = regexp.MustCompile(`(?m)^---`)
 
-// parseManifests splits a YAML stream into manifests. Documents without a
-// kind, or without a name or generateName, are skipped. Secret values are
-// redacted; every other document is kept as written.
+// parseManifests splits a YAML stream into manifests. A list is replaced by
+// the objects in it, as in ArgoCD. Objects without a kind, or without a name
+// or generateName, are skipped. Secret values are redacted. Every other
+// object that is not in a list is kept as written.
 func parseManifests(stream string, redactionKey []byte) ([]Manifest, error) {
 	var manifests []Manifest
 	for _, doc := range documentSeparator.Split(stream, -1) {
-		doc = strings.TrimSpace(doc)
-		if doc == "" {
-			continue
+		parsed, err := parseDocument(strings.TrimSpace(doc), redactionKey)
+		if err != nil {
+			return nil, err
 		}
-		var obj struct {
-			APIVersion string `yaml:"apiVersion"`
-			Kind       string `yaml:"kind"`
-			Metadata   struct {
-				Name         string `yaml:"name"`
-				GenerateName string `yaml:"generateName"`
-				Namespace    string `yaml:"namespace"`
-			} `yaml:"metadata"`
+		manifests = append(manifests, parsed...)
+	}
+	return manifests, nil
+}
+
+// parseDocument returns the manifests in one YAML document of a stream, as
+// parseManifests describes. This is a single manifest unless the document is
+// a list, is empty or is skipped.
+func parseDocument(doc string, redactionKey []byte) ([]Manifest, error) {
+	if doc == "" {
+		return nil, nil
+	}
+	var obj struct {
+		APIVersion string `yaml:"apiVersion"`
+		Kind       string `yaml:"kind"`
+		Metadata   struct {
+			Name         string `yaml:"name"`
+			GenerateName string `yaml:"generateName"`
+			Namespace    string `yaml:"namespace"`
+		} `yaml:"metadata"`
+		Items yaml.Node `yaml:"items"`
+	}
+	if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+		return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	// ArgoCD treats any object with a list of items as a list, regardless of
+	// the object's kind.
+	if obj.Items.Kind == yaml.SequenceNode {
+		return parseList(doc, redactionKey)
+	}
+	name, generated := obj.Metadata.Name, false
+	if name == "" && obj.Metadata.GenerateName != "" {
+		name, generated = obj.Metadata.GenerateName+"generated", true
+	}
+	if obj.Kind == "" || name == "" {
+		return nil, nil
+	}
+	if obj.Kind == "Secret" {
+		var err error
+		if doc, err = redactSecret(doc, obj.Metadata.Namespace, name, redactionKey); err != nil {
+			return nil, err
 		}
-		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-			return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	return []Manifest{{
+		APIVersion: obj.APIVersion,
+		Kind:       obj.Kind,
+		Name:       name,
+		Namespace:  obj.Metadata.Namespace,
+		Content:    "---\n" + doc + "\n",
+		generated:  generated,
+	}}, nil
+}
+
+// parseList returns the manifests of the objects in a list, such as a kind:
+// List or a ConfigMapList. Each object is re-marshalled into a document of
+// its own, so that it no longer depends on YAML anchors elsewhere in the
+// list. A list inside a list is also expanded.
+func parseList(doc string, redactionKey []byte) ([]Manifest, error) {
+	var list struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := k8syaml.Unmarshal([]byte(doc), &list); err != nil {
+		return nil, fmt.Errorf("parse list: %w", err)
+	}
+	var manifests []Manifest
+	for i, item := range list.Items {
+		object, err := k8syaml.JSONToYAML(item)
+		if err != nil {
+			return nil, fmt.Errorf("marshal list item %d: %w", i, err)
 		}
-		name, generated := obj.Metadata.Name, false
-		if name == "" && obj.Metadata.GenerateName != "" {
-			name, generated = obj.Metadata.GenerateName+"generated", true
+		parsed, err := parseDocument(strings.TrimSpace(string(object)), redactionKey)
+		if err != nil {
+			return nil, fmt.Errorf("list item %d: %w", i, err)
 		}
-		if obj.Kind == "" || name == "" {
-			continue
-		}
-		if obj.Kind == "Secret" {
-			var err error
-			if doc, err = redactSecret(doc, obj.Metadata.Namespace, name, redactionKey); err != nil {
-				return nil, err
-			}
-		}
-		manifests = append(manifests, Manifest{
-			APIVersion: obj.APIVersion,
-			Kind:       obj.Kind,
-			Name:       name,
-			Namespace:  obj.Metadata.Namespace,
-			Content:    "---\n" + doc + "\n",
-			generated:  generated,
-		})
+		manifests = append(manifests, parsed...)
 	}
 	return manifests, nil
 }
