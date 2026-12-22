@@ -176,7 +176,8 @@ Notes:
   it, and `chart:` means Helm. Otherwise argocd-diff looks at the files in
   the path. A kustomization file means Kustomize, a `Chart.yaml` means
   Helm, and anything else is treated as plain manifests. Plugin sources are
-  skipped with a warning.
+  skipped with a warning. An Application with a `sourceHydrator` is
+  rendered from its `drySource`.
 - **Paths:** the `path:` of a source is relative to the checkout. A `ref`
   source that also has a `path` is rendered, as in ArgoCD.
 - **Value files:** value files and the paths in `fileParameters` are

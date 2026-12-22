@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const stream = `# Rendered by the root chart.
@@ -187,17 +189,40 @@ func TestNamespaceDefaultsToDefault(t *testing.T) {
 	}
 }
 
-func TestSourcesSingleOrMany(t *testing.T) {
-	single, many := &Source{Chart: "a"}, []*Source{{Chart: "b"}, {Ref: "values"}}
-	var app Application
-	app.Spec.Source = single
-	app.Spec.Sources = many
-	if got := app.Sources(); len(got) != 1 || got[0] != single {
-		t.Errorf("a single source wins over sources: %v", got)
+// TestSources checks which field the sources come from when an Application
+// sets more than one.
+func TestSources(t *testing.T) {
+	const (
+		source         = "source: {chart: single}"
+		sources        = "sources: [{chart: first}, {chart: second}]"
+		sourceHydrator = "sourceHydrator: {drySource: {repoURL: https://github.com/example/gitops, path: dry}, syncSource: {targetBranch: rendered, path: wet}}"
+	)
+	tests := []struct {
+		name string
+		spec []string
+		want []string
+	}{
+		{name: "source", spec: []string{source}, want: []string{"chart single"}},
+		{name: "sources", spec: []string{sources}, want: []string{"chart first", "chart second"}},
+		{name: "source and sources", spec: []string{source, sources}, want: []string{"chart first", "chart second"}},
+		{name: "source and empty sources", spec: []string{source, "sources: []"}, want: []string{"chart single"}},
+		{name: "all three", spec: []string{source, sources, sourceHydrator}, want: []string{"https://github.com/example/gitops path dry"}},
+		{name: "none", spec: []string{"project: default"}},
 	}
-	app.Spec.Source = nil
-	if got := app.Sources(); len(got) != 2 || got[1] != many[1] {
-		t.Errorf("Sources() = %v, want the sources list", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var app Application
+			if err := yaml.Unmarshal([]byte("spec:\n  "+strings.Join(tt.spec, "\n  ")), &app); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, s := range app.Sources() {
+				got = append(got, s.String())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Sources() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

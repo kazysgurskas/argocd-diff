@@ -32,9 +32,16 @@ type Application struct {
 			Name      string `yaml:"name"`
 			Namespace string `yaml:"namespace"`
 		} `yaml:"destination"`
-		Source  *Source   `yaml:"source,omitempty"`
-		Sources []*Source `yaml:"sources,omitempty"`
+		Source         *Source         `yaml:"source,omitempty"`
+		Sources        []*Source       `yaml:"sources,omitempty"`
+		SourceHydrator *SourceHydrator `yaml:"sourceHydrator,omitempty"`
 	} `yaml:"spec"`
+}
+
+// SourceHydrator holds the settings of ArgoCD's source hydrator. The
+// hydrator renders the dry source and commits the result to another branch.
+type SourceHydrator struct {
+	DrySource *Source `yaml:"drySource"`
 }
 
 // Source is one source of an Application. It is a Helm chart set by chart or
@@ -207,13 +214,19 @@ func (app *Application) Namespace() string {
 	return "default"
 }
 
-// Sources returns the application's sources, whether it declares one or
-// many.
+// Sources returns the application's sources. If more than one field sets
+// them, the dry source of sourceHydrator takes precedence over sources, and
+// sources take precedence over source, as in ArgoCD.
 func (app *Application) Sources() []*Source {
-	if app.Spec.Source != nil {
+	switch {
+	case app.Spec.SourceHydrator != nil && app.Spec.SourceHydrator.DrySource != nil:
+		return []*Source{app.Spec.SourceHydrator.DrySource}
+	case len(app.Spec.Sources) > 0:
+		return app.Spec.Sources
+	case app.Spec.Source != nil:
 		return []*Source{app.Spec.Source}
 	}
-	return app.Spec.Sources
+	return nil
 }
 
 // RefSources maps $<ref> to the source that has that ref, which is how
