@@ -100,6 +100,25 @@ func TestParseManifestsRedactsSecrets(t *testing.T) {
 	}
 }
 
+// TestParseManifestsAcceptsRepeatedKeys checks that a repeated key does not
+// cause the render to fail, and that neither of its values is shown for a
+// Secret.
+func TestParseManifestsAcceptsRepeatedKeys(t *testing.T) {
+	const labels = "metadata:\n  name: web\n  labels:\n    app: web\n    app: shop\n"
+	manifests, err := parseManifests("---\napiVersion: v1\nkind: ConfigMap\n"+labels+
+		"---\napiVersion: v1\nkind: Secret\n"+labels+"stringData:\n  token: hunter2\n  token: hunter3\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifests) != 2 {
+		t.Fatalf("parsed %d manifests, want 2", len(manifests))
+	}
+	want := "---\napiVersion: v1\nkind: Secret\nmetadata:\n    labels:\n        app: shop\n    name: web\nstringData:\n    token: '***REDACTED***'\n"
+	if got := manifests[1].Content; got != want {
+		t.Errorf("secret:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // TestParseManifestsRedactsSecretsWithAKey checks the redaction with a
 // redaction key. Each value becomes a short HMAC. With the same redaction
 // key, a value shows as changed only when it changed. The same value in
