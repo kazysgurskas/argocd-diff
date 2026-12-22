@@ -114,6 +114,22 @@ func TestRenderDirectoryPicksFilesAsArgoCD(t *testing.T) {
 	}
 }
 
+// TestRenderDirectoryAcceptsRepeatedKeys checks that a manifest with a
+// repeated key is read, as in ArgoCD.
+func TestRenderDirectoryAcceptsRepeatedKeys(t *testing.T) {
+	root := t.TempDir()
+	const manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  a: one\n  a: two\n---\nkind: Second\n"
+	writeTree(t, root, map[string]string{"app/web.yaml": manifest})
+	source := &application.Source{Path: "app", Directory: &application.DirectorySource{}}
+	stream, _, err := renderDirectory(source, Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "---\n" + strings.TrimSpace(manifest); stream != want {
+		t.Errorf("stream = %q, want %q", stream, want)
+	}
+}
+
 // TestRenderDirectoryRefusesBadFiles checks what makes a directory source
 // fail: a JSON file with more than one object, and a manifest that does
 // not parse.

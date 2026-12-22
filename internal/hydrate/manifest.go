@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // Manifest is one Kubernetes object rendered from an application.
@@ -223,12 +224,13 @@ func parseManifests(stream string, redactionKey []byte) ([]Manifest, error) {
 	return manifests, nil
 }
 
-// redactSecret replaces every value under data and stringData of the
-// Secret namespace/name with the result of redactedValueOf. It keeps the
-// keys and returns the re-marshalled document.
+// redactSecret replaces every value under data and stringData of the Secret
+// namespace/name with the result of redactedValueOf. It keeps the keys and
+// returns the re-marshalled document. If a key is repeated, the last value
+// is used, as in ArgoCD.
 func redactSecret(doc, namespace, name string, redactionKey []byte) (string, error) {
 	var obj map[string]any
-	if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+	if err := k8syaml.Unmarshal([]byte(doc), &obj); err != nil {
 		return "", fmt.Errorf("parse secret: %w", err)
 	}
 	for _, field := range []string{"data", "stringData"} {

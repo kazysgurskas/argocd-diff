@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -15,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/gobwas/glob"
-	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 
 	"github.com/kazysgurskas/argocd-diff/internal/application"
 )
@@ -192,20 +191,15 @@ func checkJSONObject(content []byte) error {
 	return nil
 }
 
-// checkYAML returns an error when content does not parse as a stream of
-// YAML documents.
+// checkYAML returns an error when content does not parse as a stream of YAML
+// documents. A key can be repeated in a mapping, as in ArgoCD.
 func checkYAML(content []byte) error {
-	decoder := yaml.NewDecoder(bytes.NewReader(content))
-	for {
-		var document any
-		err := decoder.Decode(&document)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
+	for _, document := range documentSeparator.Split(string(content), -1) {
+		if _, err := k8syaml.YAMLToJSON([]byte(document)); err != nil {
 			return fmt.Errorf("parse YAML: %w", err)
 		}
 	}
+	return nil
 }
 
 // looksLikeManifest reports whether content looks like a Kubernetes
