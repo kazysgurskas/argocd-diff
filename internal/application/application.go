@@ -51,6 +51,7 @@ type Source struct {
 // HelmSource holds the Helm settings of a source.
 type HelmSource struct {
 	ReleaseName             string              `yaml:"releaseName,omitempty"`
+	Namespace               string              `yaml:"namespace,omitempty"`
 	ValueFiles              []string            `yaml:"valueFiles,omitempty"`
 	IgnoreMissingValueFiles bool                `yaml:"ignoreMissingValueFiles,omitempty"`
 	Values                  string              `yaml:"values,omitempty"`
@@ -59,6 +60,7 @@ type HelmSource struct {
 	FileParameters          []HelmFileParameter `yaml:"fileParameters,omitempty"`
 	SkipCRDs                bool                `yaml:"skipCrds,omitempty"`
 	SkipTests               bool                `yaml:"skipTests,omitempty"`
+	SkipSchemaValidation    bool                `yaml:"skipSchemaValidation,omitempty"`
 	KubeVersion             string              `yaml:"kubeVersion,omitempty"`
 	APIVersions             []string            `yaml:"apiVersions,omitempty"`
 }
@@ -181,12 +183,12 @@ func Load(path string) ([]Application, error) {
 }
 
 // Namespace is the destination namespace, which defaults to the
-// application's name when the Application sets none.
+// namespace default when the Application sets none, as in `helm template`.
 func (app *Application) Namespace() string {
 	if app.Spec.Destination.Namespace != "" {
 		return app.Spec.Destination.Namespace
 	}
-	return app.Metadata.Name
+	return "default"
 }
 
 // Sources returns the application's sources, whether it declares one or

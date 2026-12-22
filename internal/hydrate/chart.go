@@ -57,6 +57,12 @@ func renderChart(source *application.Source, refs map[string]*application.Source
 	}
 	if settings := source.Helm; settings != nil {
 		render.SkipCRDs, render.SkipTests = settings.SkipCRDs, settings.SkipTests
+		render.SkipSchemaValidation = settings.SkipSchemaValidation
+		// A source's own namespace takes the place of the destination's, as
+		// in ArgoCD.
+		if settings.Namespace != "" {
+			render.Namespace = settings.Namespace
+		}
 		// A source's own versions replace the cluster's, as in ArgoCD.
 		if settings.KubeVersion != "" {
 			render.KubeVersion = settings.KubeVersion

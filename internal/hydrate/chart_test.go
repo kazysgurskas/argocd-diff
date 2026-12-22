@@ -114,6 +114,36 @@ func TestRenderChartHooksAndSkips(t *testing.T) {
 	}
 }
 
+// TestRenderChartNamespace checks which namespace a chart is rendered in.
+// That is the source's helm.namespace. If it is not set, it is the
+// destination's namespace, and if neither is set, it is default.
+func TestRenderChartNamespace(t *testing.T) {
+	tests := []struct {
+		name, source, destination, want string
+	}{
+		{name: "neither set", want: "default"},
+		{name: "destination", destination: "shop", want: "shop"},
+		{name: "source and destination", source: "checkout", destination: "shop", want: "checkout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, webChart)
+			var app application.Application
+			app.Metadata.Name = "web"
+			app.Spec.Destination.Namespace = tt.destination
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{Namespace: tt.source}}
+			rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rendered.Manifests[0].Namespace; got != tt.want {
+				t.Errorf("namespace = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestRenderChartAppliesHelmSettings checks that the inline values, the
 // parameters and the file parameters of a source take precedence over its
 // value files, as in ArgoCD. A comma in a parameter is part of the value.

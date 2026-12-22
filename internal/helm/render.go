@@ -47,6 +47,10 @@ type RenderOptions struct {
 	SkipCRDs bool
 	// SkipTests leaves out test hooks, as `helm template --skip-tests` does.
 	SkipTests bool
+	// SkipSchemaValidation renders the chart without checking the values
+	// against its values.schema.json file, as `helm template
+	// --skip-schema-validation` does.
+	SkipSchemaValidation bool
 }
 
 // Render templates the chart at chartPath and returns the manifest stream
@@ -76,6 +80,7 @@ func Render(chartPath string, opts RenderOptions) (string, error) {
 	install.IncludeCRDs = !opts.SkipCRDs
 	install.ReleaseName = opts.Release
 	install.Namespace = opts.Namespace
+	install.SkipSchemaValidation = opts.SkipSchemaValidation
 	install.KubeVersion = kube
 	install.APIVersions = common.VersionSet(opts.APIVersions)
 	slog.Info("rendering chart", "chart", chart.Name(), "version", chart.Metadata.Version,

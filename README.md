@@ -41,7 +41,8 @@ them, and writes:
 - Helm charts at a path in the repository. Their dependencies are built the
   way `helm dependency build` builds them.
 - Helm hooks and CRDs. The output matches `helm template --include-crds`,
-  and the `helm.skipCrds` and `helm.skipTests` settings are supported.
+  and the `helm.skipCrds`, `helm.skipTests` and
+  `helm.skipSchemaValidation` settings are supported.
 - Helm values from `valueFiles`, `values`, `valuesObject`, `parameters`
   and `fileParameters`. They are applied in the same order as ArgoCD passes
   them to `helm template`. Build environment variables in parameters, such
@@ -245,6 +246,9 @@ Notes:
   `--kube-version`, because there is no cluster to ask. If the
   `kubeVersion` constraint of a chart excludes that version, the run fails
   with an error that says so.
+- **Namespace:** charts are rendered for the namespace in `helm.namespace`.
+  If this is not set, it is the destination namespace of the Application.
+  If neither is set, it is `default`, as with `helm template`.
 - **Random values:** some charts call `randAlphaNum`, `uuidv4`, `now` or
   another function that returns a different result on every render. Those
   lines show as changed in every diff. The same charts render differently
