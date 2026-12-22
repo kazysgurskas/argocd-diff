@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -482,5 +483,64 @@ func TestSourceString(t *testing.T) {
 				t.Errorf("String() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestSourceMerge checks how an override changes a source. Mappings are
+// merged, lists are replaced, and field names match in any case. The fields
+// that say where the source is are kept.
+func TestSourceMerge(t *testing.T) {
+	source := Source{RepoURL: "https://github.com/example/gitops", Path: "charts/web", TargetRevision: "main", Helm: &HelmSource{
+		ReleaseName:  "web",
+		ValuesObject: map[string]any{"memory": 8388608, "image": map[string]any{"name": "web", "tag": "1.0"}},
+		Parameters:   []HelmParameter{{Name: "a", Value: "1"}, {Name: "b", Value: "2"}},
+	}}
+	tests := []struct {
+		name, override string
+		want           func(*Source)
+	}{
+		{name: "an empty override", want: func(*Source) {}},
+		{name: "a null", override: "helm: {parameters: null, valuesObject: null}", want: func(*Source) {}},
+		{
+			name:     "a list",
+			override: "helm:\n  parameters:\n  - name: image.tag\n    value: '1.10'\n    forcestring: true\n",
+			want: func(s *Source) {
+				s.Helm.Parameters = []HelmParameter{{Name: "image.tag", Value: "1.10", ForceString: true}}
+			},
+		},
+		{
+			name:     "a nested mapping",
+			override: "helm: {valuesObject: {image: {tag: '1.1'}}}",
+			want: func(s *Source) {
+				s.Helm.ValuesObject = map[string]any{"memory": 8388608, "image": map[string]any{"name": "web", "tag": "1.1"}}
+			},
+		},
+		{
+			name:     "another block",
+			override: "kustomize: {images: ['web:1.1']}",
+			want:     func(s *Source) { s.Kustomize = &KustomizeSource{Images: []string{"web:1.1"}} },
+		},
+		{
+			name:     "where the source is",
+			override: "{repoURL: https://example.com/other, chart: other, path: other, targetRevision: other}",
+			want:     func(*Source) {},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want, settings := source, *source.Helm
+			want.Helm = &settings
+			tt.want(&want)
+			got, err := source.Merge([]byte(tt.override))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(*got, want) {
+				t.Errorf("Merge() = %+v with helm %+v, want %+v with helm %+v", *got, *got.Helm, want, *want.Helm)
+			}
+		})
+	}
+	if _, err := source.Merge([]byte("helm: [")); err == nil {
+		t.Error("an override that does not parse must be an error")
 	}
 }

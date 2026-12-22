@@ -61,6 +61,10 @@ them, and writes:
   `patches` and `components`.
 - Single-source and multi-source Applications, including `$<ref>/…` value
   files from a `ref` source.
+- Source overrides in the `.argocd-source.yaml` and
+  `.argocd-source-<application>.yaml` files of the repository. Argo CD
+  Image Updater can write these files. They are read from the directory of
+  a source with a `path`.
 
 Plugin sources aren't rendered. They are skipped, and the report and the
 summary list them, so you can tell a source that wasn't rendered from a
@@ -220,6 +224,7 @@ Notes:
   - `chart:` on a source that isn't Helm
   - `chart:` on a `ref` source
   - two sources with the same `ref`
+  - a source with an `.argocd-source.yaml` file that doesn't parse
   - a `$<ref>/` value file whose ref doesn't exist, or whose repository is
     neither the checkout's nor passed with `--ref-repo`
   - a value file at a URL, or `valueFiles` with a glob pattern

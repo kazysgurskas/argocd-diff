@@ -169,6 +169,64 @@ data:
 	}
 }
 
+// TestRenderAppliesSourceOverrides checks that the overrides in a source's
+// directory change how it is rendered. For every Application,
+// .argocd-source.yaml is applied, then the file named after the Application.
+// The Application itself is not changed.
+func TestRenderAppliesSourceOverrides(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, webChart)
+	writeTree(t, root, map[string]string{
+		"charts/web/.argocd-source.yaml":     "helm: {parameters: [{name: greeting, value: hi}]}",
+		"charts/web/.argocd-source-web.yaml": "helm: {valuesObject: {replicas: 3}}",
+		"charts/web/.argocd-source-api.yaml": "helm: {valuesObject: {replicas: 4}, releaseName: other}",
+	})
+	source := application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{ReleaseName: "shop"}}
+	for name, want := range map[string]string{
+		"web":   "name: shop\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"3\"",
+		"api":   "name: other\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"4\"",
+		"queue": "name: shop\n  namespace: ns\ndata:\n  greeting: hi\n  replicas: \"1\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app application.Application
+			app.Metadata.Name = name
+			app.Spec.Destination.Namespace = "ns"
+			app.Spec.Source = &source
+			rendered, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rendered.Manifests[0].Content; !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		})
+	}
+	if source.Helm.ReleaseName != "shop" || source.Helm.Parameters != nil {
+		t.Errorf("the source was changed to %+v", source.Helm)
+	}
+}
+
+// TestRenderRefusesBadSourceOverrides checks that an override that cannot
+// be used fails the render instead of being ignored.
+func TestRenderRefusesBadSourceOverrides(t *testing.T) {
+	for override, want := range map[string]string{
+		"helm: [":       "merge charts/web/.argocd-source.yaml",
+		"directory: {}": "multiple source types set: Helm, Directory",
+	} {
+		t.Run(override, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, webChart)
+			writeTree(t, root, map[string]string{"charts/web/.argocd-source.yaml": override})
+			var app application.Application
+			app.Metadata.Name = "web"
+			app.Spec.Source = &application.Source{RepoURL: gitops, Path: "charts/web", Helm: &application.HelmSource{}}
+			if _, err := Render(app, Options{Root: root, KubeVersion: helm.DefaultKubeVersion}); !errors.Is(err, errUnrenderable) || !strings.Contains(err.Error(), want) {
+				t.Errorf("Render() error = %v, want an unrenderable error that says %q", err, want)
+			}
+		})
+	}
+}
+
 // TestRenderChartVersions checks that a chart is rendered for the cluster's
 // Kubernetes and API versions from Options, and that a source's
 // helm.kubeVersion and helm.apiVersions replace them, as in ArgoCD.
